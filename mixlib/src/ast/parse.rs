@@ -74,7 +74,8 @@ pub enum ParseErrorKind {
     /// The source ended where more input was expected.
     #[error("unexpected EOF")]
     UnexpectedEOF,
-    /// A line feed was found where more input was expected.
+    /// A newline, either `\n` or `\r\n`, was found where more input was
+    /// expected.
     #[error("unexpected new line")]
     UnexpectedNewLine,
     /// The source was too long to be supported.
@@ -203,42 +204,40 @@ impl<'a> Parser<'a> {
         self.bump_if(|d| d == c)
     }
 
+    /// Get the length of the newline that is next in input, if one is.
+    ///
+    /// This is the only definition of a newline: "\n" or "\r\n".
+    fn peek_newline(&self) -> Option<usize> {
+        match self.peek() {
+            Some('\n') => Some(1),
+            Some('\r') if self.peek2() == Some('\n') => Some(2),
+            _ => None,
+        }
+    }
+
+    /// Returns true if at a newline or the end of input.
+    fn is_line_end(&self) -> bool {
+        self.is_eof() || self.peek_newline().is_some()
+    }
+
     /// Skip input to the start of the next line and returns the end position
     /// of the current line (before newline).
     fn skip_to_next_line(&mut self) -> usize {
-        loop {
-            match self.peek() {
-                // "\r\n" style newline
-                Some('\r') if self.peek2() == Some('\n') => {
-                    let pos = self.pos();
-                    self.next();
-                    self.next();
-                    return pos;
-                }
-                // "\n" style newline
-                Some('\n') => {
-                    let pos = self.pos();
-                    self.next();
-                    return pos;
-                }
-                None => return self.pos(),
-                _ => self.next(),
-            };
+        while !self.is_line_end() {
+            self.next();
         }
+
+        let end = self.pos();
+        if let Some(len) = self.peek_newline() {
+            self.set_pos(end + len);
+        }
+
+        end
     }
 
     /// Skip whitespace except for newlines.
     fn skip_inline_whitespace(&mut self) {
-        loop {
-            match self.peek() {
-                // "\r\n" style newline
-                Some('\r') if self.peek2() == Some('\n') => return,
-                // "\n" style newline
-                Some('\n') => return,
-                Some(c) if c.is_whitespace() => self.next(),
-                _ => return,
-            };
-        }
+        while !self.is_line_end() && self.bump_if(char::is_whitespace) {}
     }
 
     /// Skip non whitespace.
@@ -246,10 +245,10 @@ impl<'a> Parser<'a> {
         while self.bump_if(|c| !c.is_whitespace()) {}
     }
 
-    /// Generate an unexpected newline error.
-    fn unexpected_newline_err(&self) -> ParseError {
+    /// Generate an unexpected newline error, for a newline of length `len`.
+    fn unexpected_newline_err(&self, len: usize) -> ParseError {
         let start = self.pos();
-        let end = start + 1;
+        let end = start + len;
         let span = Span::new(start, end);
         let kind = ParseErrorKind::UnexpectedNewLine;
 
@@ -276,8 +275,11 @@ impl<'a> Parser<'a> {
 
     /// Generate a parse error for and unexpected char, newline, or EOF.
     fn unexpected_err(&self) -> ParseError {
+        if let Some(len) = self.peek_newline() {
+            return self.unexpected_newline_err(len);
+        }
+
         match self.peek() {
-            Some('\n') => self.unexpected_newline_err(),
             Some(c) => self.unexpected_char_err(c),
             None => self.unexpected_eof_err(),
         }
@@ -575,21 +577,23 @@ impl<'a> Parser<'a> {
                     self.next();
                     break;
                 }
-                None | Some('\n') => {
+                Some(c) if !self.is_line_end() => {
+                    match Char::from_unicode_with_replacement(c) {
+                        Some(d) => {
+                            self.next();
+                            if let Some(dest) = chars_it.next() {
+                                *dest = d;
+                            }
+                        }
+                        None => bad_char = bad_char.or(self.next_span()),
+                    }
+                }
+                _ => {
                     return Err(ParseError {
                         kind: ParseErrorKind::UnclosedAlfString,
                         span: Span::new(start, self.pos()),
                     });
                 }
-                Some(c) => match Char::from_unicode_with_replacement(c) {
-                    Some(d) => {
-                        self.next();
-                        if let Some(dest) = chars_it.next() {
-                            *dest = d;
-                        }
-                    }
-                    None => bad_char = bad_char.or(self.next_span()),
-                },
             }
         }
 
@@ -784,8 +788,8 @@ impl<'a> Parser<'a> {
         self.skip_inline_whitespace();
 
         // If the line is empty, return `None`.
-        if loc.is_none() && matches!(self.peek(), None | Some('\n')) {
-            self.next();
+        if loc.is_none() && self.is_line_end() {
+            self.skip_to_next_line();
             return Ok(None);
         }
 
@@ -2116,6 +2120,79 @@ mod tests {
         let mix = line.op_address.kind.as_mix().unwrap();
 
         assert_eq!(mix.a_part.kind, APartKind::FutureRef(nonlocal_sym("L")));
+    }
+
+    #[test]
+    fn parser_parse_line_ok_empty_crlf() {
+        for (src, pos) in [("\r\n", 2), (" \t\r\n", 4), (" \r \r\n", 5)] {
+            let mut parser = Parser::new(src);
+
+            assert_eq!(parser.parse_line(), Ok(None), "{src:?}");
+            assert_eq!(parser.pos(), pos, "{src:?}");
+        }
+    }
+
+    #[test]
+    fn parser_parse_line_err_unexpected_newline_crlf() {
+        for (src, span) in [
+            (" CON\r\n", Span::from(4..6)),
+            (" ALF\r\n", Span::from(4..6)),
+            (" LDA 1+\r\n", Span::from(7..9)),
+        ] {
+            assert_eq!(
+                Parser::new(src).parse_line(),
+                Err(ParseError {
+                    span,
+                    kind: ParseErrorKind::UnexpectedNewLine
+                }),
+                "{src:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn parser_parse_alf_string_err_unclosed_crlf() {
+        let mut parser = Parser::new("\"AB\r\n");
+
+        assert_eq!(
+            parser.parse_alf_string(),
+            Err(ParseError {
+                span: Span::from(0..3),
+                kind: ParseErrorKind::UnclosedAlfString
+            })
+        );
+
+        assert_eq!(parser.pos(), 3);
+    }
+
+    #[test]
+    fn parser_parse_crlf_same_as_lf() {
+        for lf in [
+            "\n",
+            "\n\n NOP\n",
+            " NOP\n\n\n \t\n NOP\n",
+            "* COMMENT\n\nL EQU 1 comment\n\n END 0\n",
+            " ALF \"AB\n\n NOP\n",
+            " CON\n\n BAD\nL\n LDA #5\n NOP\n",
+        ] {
+            let crlf = lf.replace('\n', "\r\n");
+            let describe = |src: &str| {
+                let (ast, errors) = Parser::new(src).parse();
+                let lines: Vec<_> = ast
+                    .lines
+                    .iter()
+                    .map(|line| src[line.span].to_string())
+                    .collect();
+                let errors: Vec<_> = errors
+                    .iter()
+                    .map(|error| error.kind.to_string())
+                    .collect();
+
+                (lines, errors)
+            };
+
+            assert_eq!(describe(&crlf), describe(lf), "{lf:?}");
+        }
     }
 
     fn error_message_cases() -> [(ParseErrorKind, &'static str); 17] {

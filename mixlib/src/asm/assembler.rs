@@ -2139,6 +2139,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn assemble_ok_crlf_blank_lines() {
+        let lf = include_str!("primes.mixal").replace('\n', "\n\n");
+        let crlf = lf.replace('\n', "\r\n");
+        let [lf, crlf] = [lf, crlf].map(|src| {
+            let ast = Ast::from_str(&src).unwrap();
+
+            assemble(&ast, &src, None).unwrap()
+        });
+
+        assert_eq!(crlf.entry_point, lf.entry_point);
+        assert_eq!(crlf.sections, lf.sections);
+    }
+
     fn error_message_cases() -> Vec<(AssemblyErrorKind, &'static str)> {
         use AssemblyErrorKind::*;
 
