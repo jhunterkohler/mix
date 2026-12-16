@@ -1734,6 +1734,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn field_macro() {
+        use crate::field;
+
+        for (from_byte, from_parts, byte) in [
+            (field!(0), field!(0:0), 0),
+            (field!(1), field!(0:1), 1),
+            (field!(2), field!(0:2), 2),
+            (field!(3), field!(0:3), 3),
+            (field!(4), field!(0:4), 4),
+            (field!(5), field!(0:5), 5),
+            (field!(9), field!(1:1), 9),
+            (field!(10), field!(1:2), 10),
+            (field!(11), field!(1:3), 11),
+            (field!(12), field!(1:4), 12),
+            (field!(13), field!(1:5), 13),
+            (field!(18), field!(2:2), 18),
+            (field!(19), field!(2:3), 19),
+            (field!(20), field!(2:4), 20),
+            (field!(21), field!(2:5), 21),
+            (field!(27), field!(3:3), 27),
+            (field!(28), field!(3:4), 28),
+            (field!(29), field!(3:5), 29),
+            (field!(36), field!(4:4), 36),
+            (field!(37), field!(4:5), 37),
+            (field!(45), field!(5:5), 45),
+        ] {
+            assert_eq!(from_byte.to_byte().to_u8(), byte);
+            assert_eq!(from_parts, from_byte);
+        }
+    }
+
+    #[test]
     fn try_from_int_error_display() {
         assert_eq!(
             TryFromIntError(()).to_string(),

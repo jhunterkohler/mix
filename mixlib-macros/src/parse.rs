@@ -374,19 +374,18 @@ fn field_parts_valid(left: i128, right: i128) -> bool {
 
 pub struct FieldPartsLit {
     left: LitInt,
-    sep: Token![:],
     right: LitInt,
 }
 
 impl FieldPartsLit {
     fn finish_parse(input: ParseStream, left: LitInt) -> Result<Self> {
-        let sep: Token![:] = input.parse()?;
+        input.parse::<Token![:]>()?;
         let NoSuffixInt { lit: right } = input.parse()?;
         let left_val = left.base10_parse()?;
         let right_val = right.base10_parse()?;
 
         if field_parts_valid(left_val, right_val) {
-            Ok(Self { left, sep, right })
+            Ok(Self { left, right })
         } else {
             Err(Error::new_spanned(left, "invalid field specification"))
         }
@@ -398,12 +397,11 @@ impl ToTokens for FieldPartsLit {
         let span = self.left.span();
         let path = MixlibPath::new_spanned(span);
         let left = &self.left;
-        let sep = &self.sep;
         let right = &self.right;
 
         let stream = quote_spanned! {
             span => const {
-                #path::num::FieldSpec::from_parts(#left #sep #right).unwrap()
+                #path::num::FieldSpec::from_parts(#left, #right).unwrap()
             }
         };
 
@@ -418,7 +416,7 @@ pub struct FieldIntLit {
 impl FieldIntLit {
     fn finish_parse(lit: LitInt) -> Result<Self> {
         let val = lit.base10_parse::<i128>()?;
-        let left_val = val / 3;
+        let left_val = val / 8;
         let right_val = val % 8;
 
         if field_parts_valid(left_val, right_val) {
@@ -469,6 +467,44 @@ impl ToTokens for FieldLit {
         match self {
             FieldLit::Parts(parts) => parts.to_tokens(tokens),
             FieldLit::Int(int) => int.to_tokens(tokens),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every valid field specification as (F, L, R), where F = 8L + R.
+    fn valid_fields() -> Vec<(u32, u32, u32)> {
+        (0..=5).flat_map(|l| (l..=5).map(move |r| (8 * l + r, l, r))).collect()
+    }
+
+    #[test]
+    fn field_lit_parse_int() {
+        let valid = valid_fields();
+
+        for field in 0..=100 {
+            let expected = valid.iter().any(|&(f, _, _)| f == field);
+            let parsed = syn::parse_str::<FieldLit>(&field.to_string());
+
+            assert_eq!(parsed.is_ok(), expected, "field!({field})");
+        }
+    }
+
+    #[test]
+    fn field_lit_parse_parts() {
+        let valid = valid_fields();
+
+        for left in 0..=9 {
+            for right in 0..=9 {
+                let expected =
+                    valid.iter().any(|&(_, l, r)| (l, r) == (left, right));
+                let src = format!("{left}:{right}");
+                let parsed = syn::parse_str::<FieldLit>(&src);
+
+                assert_eq!(parsed.is_ok(), expected, "field!({src})");
+            }
         }
     }
 }
