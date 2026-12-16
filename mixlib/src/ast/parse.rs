@@ -634,7 +634,8 @@ impl<'a> Parser<'a> {
                     kind: APartKind::LiteralConstant(Box::new(w_value)),
                 })
             }
-            Some('+') | Some('-') => {
+            // A leading `*` is always the location counter.
+            Some('+' | '-' | '*') => {
                 let expr = self.parse_expr()?;
                 Ok(APart {
                     span: expr.span,
@@ -2015,6 +2016,20 @@ mod tests {
         let mut parser = Parser::new("L EQU 0 comment\n* COMMENT \n CON 0 \n");
 
         assert_eq!(parser.parse_ast().unwrap().lines.len(), 2);
+    }
+
+    #[test]
+    fn parser_parse_a_part_ok_location() {
+        for src in ["*", "*+1", "*-3", "***", "*//2"] {
+            let a_part = Parser::new(src).parse_a_part().unwrap();
+
+            assert_eq!(a_part.span, Span::from(0..src.len()), "{src}");
+            assert_eq!(
+                a_part.kind,
+                APartKind::Expr(Box::new(Expr::from_str(src).unwrap())),
+                "{src}"
+            );
+        }
     }
 
     fn error_message_cases() -> [(ParseErrorKind, &'static str); 17] {

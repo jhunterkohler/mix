@@ -8,10 +8,10 @@ use rustc_hash::FxHashMap;
 use siphasher::sip::SipHasher13;
 use thiserror::Error;
 
-use crate::asm::{Instruction, InvalidInstructionErrorKind, Op};
+use crate::asm::{Instruction, InstructionIndex, Op};
 use crate::ast::*;
 use crate::mem::MemoryAddress;
-use crate::num::{Byte, FieldSpec, LocationCounter, Sign, Word};
+use crate::num::{Byte, FieldSpec, LocationCounter, Short, Sign, Word};
 use crate::source::Span;
 use crate::symbol::{Symbol, SymbolName};
 use crate::word;
@@ -29,6 +29,13 @@ pub enum AssemblyErrorKind {
     /// There was lines of code after `END` was encountered.
     #[error("code after `END` statement is invalid")]
     CodeAfterEnd,
+    /// An address value was out of the range of [`Short`], including the
+    /// value given to a future reference.
+    #[error("address value {value} is invalid")]
+    InvalidAddress {
+        /// The evaluated address.
+        value: Word,
+    },
     /// An invalid index value was encountered.
     #[error("index value {value} is invalid")]
     InvalidIndex {
@@ -54,6 +61,19 @@ pub enum AssemblyErrorKind {
     NumberOutOfRange {
         /// The raw literal number value.
         number: u64,
+    },
+    /// The divisor of a `/` or `//` operator was zero.
+    #[error("division by zero")]
+    DivisionByZero,
+    /// The quotient of a `//` operator did not fit in a word, which is the
+    /// case when the magnitude of the dividend is not less than that of the
+    /// divisor.
+    #[error("quotient of {dividend}//{divisor} is out of range")]
+    DivisionOverflow {
+        /// The evaluated left operand.
+        dividend: Word,
+        /// The evaluated right operand.
+        divisor: Word,
     },
     /// A W-value field was out of range. That is, it was an invalid field
     /// specification.
@@ -357,6 +377,26 @@ impl<'a> Assembler<'a> {
         self.errors.push(AssemblyError { span, kind });
     }
 
+    /// Add a `DivisionByZero` error.
+    fn err_division_by_zero(&mut self, divisor: &AtomicExpr) {
+        let span = divisor.span();
+        let kind = AssemblyErrorKind::DivisionByZero;
+
+        self.errors.push(AssemblyError { span, kind });
+    }
+
+    /// Add a `DivisionOverflow` error.
+    fn err_division_overflow(
+        &mut self,
+        span: Span,
+        dividend: Word,
+        divisor: Word,
+    ) {
+        let kind = AssemblyErrorKind::DivisionOverflow { dividend, divisor };
+
+        self.errors.push(AssemblyError { span, kind });
+    }
+
     /// Add a `FieldOutOfRange` error.
     fn err_field_out_of_range(&mut self, f_part: &FPart, value: Word) {
         let span = f_part.span();
@@ -371,6 +411,13 @@ impl<'a> Assembler<'a> {
         let kind = AssemblyErrorKind::InvalidField { op: mix.op(), value };
 
         self.errors.push(AssemblyError { span, kind })
+    }
+
+    /// Add an `InvalidAddress` error.
+    fn err_invalid_address(&mut self, span: Span, value: Word) {
+        let kind = AssemblyErrorKind::InvalidAddress { value };
+
+        self.errors.push(AssemblyError { span, kind });
     }
 
     /// Add an `InvalidIndex` error.
@@ -489,13 +536,13 @@ impl<'a> Assembler<'a> {
 
     /// Assemble the line given it uses a MIX operator.
     fn assemble_mix(&mut self, line: &Line, moa: &MixOpAddress) {
-        let a_part_val = self.eval_a_part(moa.a_part()).unwrap_or_default();
-        let i_part_val = self.eval_i_part(moa.i_part()).unwrap_or_default();
-        let f_part_val = self.eval_f_part(moa.f_part()).unwrap_or_default();
-        let mut raw_inst = Word::from(Byte::from(moa.op().opcode()))
-            .with_address(a_part_val)
-            .with_index(i_part_val)
-            .with_field(f_part_val);
+        let address = self.eval_address(moa).unwrap_or_default();
+        let index = self.eval_index(moa).unwrap_or_default();
+        let field = self.eval_field(moa).unwrap_or(moa.op().default_field());
+        let (sign, [a1, a2]) = address.to_sign_bytes();
+        let opcode = moa.op().opcode().to_byte();
+        let mut raw_inst =
+            Word::from_sign_bytes(sign, [a1, a2, index.into(), field, opcode]);
 
         let literal_constant_val = match moa.a_part().kind() {
             APartKind::LiteralConstant(w_value) => {
@@ -507,16 +554,11 @@ impl<'a> Assembler<'a> {
         // Must occur after all evaluations.
         self.maybe_define_symbol(line.loc(), self.location_counter.into());
 
-        if let Err(e) = Instruction::try_from(raw_inst) {
+        // Each part is in range, so only the field can make this invalid, by
+        // not being one that the opcode allows.
+        if Instruction::try_from(raw_inst).is_err() {
             raw_inst = Word::POS_ZERO;
-            match e.kind() {
-                InvalidInstructionErrorKind::InvalidField => {
-                    self.err_invalid_field(moa, f_part_val);
-                }
-                InvalidInstructionErrorKind::InvalidIndex => {
-                    self.err_invalid_index(moa, i_part_val);
-                }
-            }
+            self.err_invalid_field(moa, field.into());
         }
 
         if let Ok(data_info) = self.push_data(line, raw_inst) {
@@ -752,14 +794,34 @@ impl<'a> Assembler<'a> {
                 ExprBinOp::Sub => value.overflowing_sub(rhs).0,
                 // Get the low word of mul.
                 ExprBinOp::Mul => value.overflowing_mul(rhs).0,
+                // After an error the operands are only placeholders, so
+                // dividing them could give misleading errors.
+                ExprBinOp::Div | ExprBinOp::HighDiv if error => Word::POS_ZERO,
+                ExprBinOp::Div | ExprBinOp::HighDiv if rhs.is_zero() => {
+                    self.err_division_by_zero(atomic_expr);
+                    error = true;
+                    Word::POS_ZERO
+                }
                 ExprBinOp::Div => {
                     // Ensure the numerator has `value`'s sign.
                     let num_hi = Word::from_sign_u32(value.sign(), 0).unwrap();
 
+                    // This can't overflow since the divisor is nonzero.
                     crate::num::machine::div(num_hi, value, rhs).0
                 }
                 ExprBinOp::HighDiv => {
-                    crate::num::machine::div(value, Word::POS_ZERO, rhs).0
+                    let (quot, _, overflow) =
+                        crate::num::machine::div(value, Word::POS_ZERO, rhs);
+
+                    if overflow {
+                        let span =
+                            expr.span().with_end(atomic_expr.span().end);
+
+                        self.err_division_overflow(span, value, rhs);
+                        error = true;
+                    }
+
+                    quot
                 }
                 ExprBinOp::Colon => {
                     // value:rhs = 8 * value + rhs
@@ -805,6 +867,35 @@ impl<'a> Assembler<'a> {
         if error { Err(()) } else { Ok(value) }
     }
 
+    /// Evaluate the address of an instruction, checking its range.
+    fn eval_address(&mut self, moa: &MixOpAddress) -> Result<Short, ()> {
+        let value = self.eval_a_part(moa.a_part())?;
+
+        Short::try_from(value)
+            .map_err(|_| self.err_invalid_address(moa.a_part().span(), value))
+    }
+
+    /// Evaluate the index of an instruction, checking its range.
+    fn eval_index(
+        &mut self,
+        moa: &MixOpAddress,
+    ) -> Result<InstructionIndex, ()> {
+        let value = self.eval_i_part(moa.i_part())?;
+
+        Byte::try_from(value)
+            .ok()
+            .and_then(|byte| InstructionIndex::try_from(byte).ok())
+            .ok_or_else(|| self.err_invalid_index(moa, value))
+    }
+
+    /// Evaluate the field of an instruction, checking only that it is a byte.
+    fn eval_field(&mut self, moa: &MixOpAddress) -> Result<Byte, ()> {
+        let default = moa.op().default_field().into();
+        let value = self.eval_f_part(moa.f_part(), default)?;
+
+        Byte::try_from(value).map_err(|_| self.err_invalid_field(moa, value))
+    }
+
     /// Evaluate an A-part.
     fn eval_a_part(&mut self, a_part: &APart) -> Result<Word, ()> {
         match a_part.kind() {
@@ -821,10 +912,14 @@ impl<'a> Assembler<'a> {
         }
     }
 
-    /// Evaluate an F-part.
-    fn eval_f_part(&mut self, f_part: &FPart) -> Result<Word, ()> {
+    /// Evaluate an F-part, which is `default` when empty.
+    fn eval_f_part(
+        &mut self,
+        f_part: &FPart,
+        default: Word,
+    ) -> Result<Word, ()> {
         match f_part.kind() {
-            FPartKind::Empty => Ok(Word::POS_ZERO),
+            FPartKind::Empty => Ok(default),
             FPartKind::Expr(expr) => self.eval_expr(expr),
         }
     }
@@ -906,15 +1001,14 @@ impl<'a> Assembler<'a> {
 
         // Fixup future references and remove their entry in the insert table.
         if let Some(inserts) = self.future_ref_inserts.remove(&symbol) {
-            active.references.reserve(inserts.len());
+            active.references.extend(inserts.iter().map(|i| i.reference));
 
             for insert in inserts {
-                active.references.push(insert.reference);
-
-                let target = &mut self.sections[insert.pos.section_index].data
-                    [insert.pos.section_offset];
-
-                *target = target.with_address(value);
+                if Short::try_from(value).is_ok() {
+                    self.fixup_insert(insert.pos, value);
+                } else {
+                    self.err_invalid_address(insert.reference, value);
+                }
             }
         }
     }
@@ -1423,6 +1517,7 @@ mod tests {
                     Word::POS_ZERO,
                     Word::POS_ZERO
                         .with_address(make_word(2))
+                        .with_field(make_word(5))
                         .with_opcode(OpCode::Add.to_byte().into()),
                     Word::POS_ZERO,
                 ]
@@ -1496,12 +1591,379 @@ mod tests {
         )
     }
 
+    fn assemble_instruction(src: &str) -> Instruction {
+        let src = format!("{src}\n END 0");
+        let ast = Ast::from_str(&src).unwrap();
+        let program = assemble(&ast, &src, None).unwrap();
+
+        Instruction::try_from(program.sections[0].data[0]).unwrap()
+    }
+
+    #[test]
+    fn assemble_ok_mix_every_op() {
+        for op in Op::iter() {
+            let inst = assemble_instruction(&format!(" {op} 0"));
+
+            assert_eq!(inst.op(), op);
+            assert_eq!(inst.field(), op.default_field());
+        }
+    }
+
+    #[test]
+    fn assemble_ok_mix_omitted_field() {
+        // These are independent of `Op::default_field`.
+        for (src, field) in [
+            (" NOP", 0),
+            (" ADD 0", 5),
+            (" FADD 0", 6),
+            (" HLT", 2),
+            (" SRB 1", 7),
+            (" MOVE 0", 1),
+            (" LDA 0,1", 5),
+            (" STJ 0", 2),
+            (" STZ 0", 5),
+            (" JBUS 0", 0),
+            (" JNE 0", 8),
+            (" ENTA 0", 2),
+            (" CMP6 0", 5),
+            (" FCMP 0", 6),
+            (" LDA =7=", 5),
+            (" JMP LATER", 0),
+            (" ENTX LATER", 2),
+        ] {
+            let inst = assemble_instruction(src);
+
+            assert_eq!(inst.field().to_u8(), field, "{src}");
+        }
+    }
+
+    #[test]
+    fn assemble_ok_mix_explicit_zero_field() {
+        for src in [" LDA 0(0)", " STJ 0(0)", " MOVE 0(0)"] {
+            let inst = assemble_instruction(src);
+
+            assert_eq!(inst.field(), Byte::MIN, "{src}");
+        }
+    }
+
+    #[test]
+    fn assemble_ok_program_p() {
+        // The object code given for Program P in TAOCP, section 1.3.2, as
+        // address, index, field, and operation code.
+        #[rustfmt::skip]
+        let expected = [
+            (   0, 0, 18, 35), (2050, 0,  5,  9), (2051, 0,  5, 10),
+            (   1, 0,  0, 49), ( 499, 1,  5, 26), (3016, 0,  1, 41),
+            (   2, 0,  0, 50), (   2, 0,  2, 51), (   0, 0,  2, 48),
+            (   0, 2,  2, 55), (  -1, 3,  5,  4), (3006, 0,  1, 47),
+            (  -1, 3,  5, 56), (   1, 0,  0, 51), (3008, 0,  6, 39),
+            (3003, 0,  0, 39), (1995, 0, 18, 37), (2035, 0,  2, 52),
+            ( -50, 0,  2, 53), ( 501, 0,  0, 53), (  -1, 5,  5,  8),
+            (   0, 0,  1,  5), (   0, 4, 12, 31), (   1, 0,  1, 52),
+            (  50, 0,  1, 53), (3020, 0,  2, 45), (   0, 4, 18, 37),
+            (  24, 4,  5, 12), (3019, 0,  0, 45), (   0, 0,  2,  5),
+        ];
+        let src = include_str!("primes.mixal");
+        let ast = Ast::from_str(src).unwrap();
+        let program = assemble(&ast, src, None).unwrap();
+        let code = program
+            .sections
+            .iter()
+            .find(|section| section.address.to_usize() == 3000)
+            .unwrap();
+        let actual: Vec<_> = code
+            .data
+            .iter()
+            .map(|&word| {
+                let inst = Instruction::try_from(word).unwrap();
+
+                (
+                    inst.address().to_i16(),
+                    Byte::from(inst.index()).to_u8(),
+                    inst.field().to_u8(),
+                    inst.opcode().to_byte().to_u8(),
+                )
+            })
+            .collect();
+
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn assemble_ok_mix_location_address() {
+        for (src, address, index, field) in [
+            (" JMP *", 100, 0, 0),
+            (" JMP *+1", 101, 0, 0),
+            (" JMP *-1", 99, 0, 0),
+            (" LDA **2", 200, 0, 5),
+            (" JBUS *(16)", 100, 0, 16),
+            (" STX *+5,4(1:4)", 105, 4, 12),
+        ] {
+            let src = format!(" ORIG 100\n{src}\n END 100");
+            let ast = Ast::from_str(&src).unwrap();
+            let program = assemble(&ast, &src, None).unwrap();
+            let word = program.sections[0].data[0];
+            let inst = Instruction::try_from(word).unwrap();
+
+            assert_eq!(inst.address().to_i16(), address, "{src}");
+            assert_eq!(Byte::from(inst.index()).to_u8(), index, "{src}");
+            assert_eq!(inst.field().to_u8(), field, "{src}");
+        }
+    }
+
+    fn assemble_error_kinds(src: &str) -> Vec<AssemblyErrorKind> {
+        let ast = Ast::from_str(src).unwrap();
+
+        assemble(&ast, src, None)
+            .unwrap_err()
+            .into_iter()
+            .map(|error| error.kind)
+            .collect()
+    }
+
+    #[test]
+    fn assemble_err_invalid_index_out_of_byte_range() {
+        for value in [-6, -1, 64, 65, 4096] {
+            let src = format!(" ADD 0,{value}\n END 0");
+            let value = make_word(value);
+
+            assert_eq!(
+                assemble_error_kinds(&src),
+                [AssemblyErrorKind::InvalidIndex { value }],
+                "{src}"
+            );
+        }
+    }
+
+    #[test]
+    fn assemble_err_invalid_field_out_of_byte_range() {
+        for value in [-5, -1, 64, 69, 4101] {
+            let src = format!(" ADD 0({value})\n END 0");
+            let value = make_word(value);
+
+            assert_eq!(
+                assemble_error_kinds(&src),
+                [AssemblyErrorKind::InvalidField { op: Op::ADD, value }],
+                "{src}"
+            );
+        }
+    }
+
+    #[test]
+    fn assemble_err_invalid_index_and_field() {
+        for (index, field) in [(7, 7), (64, 99)] {
+            let src = format!(" ADD 0,{index}({field})\n END 0");
+
+            assert_eq!(
+                assemble_error_kinds(&src),
+                [
+                    AssemblyErrorKind::InvalidIndex {
+                        value: make_word(index)
+                    },
+                    AssemblyErrorKind::InvalidField {
+                        op: Op::ADD,
+                        value: make_word(field)
+                    },
+                ],
+                "{src}"
+            );
+        }
+    }
+
+    #[test]
+    fn assemble_ok_mix_part_limits() {
+        for (src, address, index, field) in [
+            (" ENTA 4095", 4095, 0, 2),
+            (" ENTA -4095", -4095, 0, 2),
+            (" LDA 0,6", 0, 6, 5),
+            (" NOP 0(63)", 0, 0, 63),
+            (" MOVE 0,0(0)", 0, 0, 0),
+        ] {
+            let inst = assemble_instruction(src);
+
+            assert_eq!(inst.address().to_i16(), address, "{src}");
+            assert_eq!(Byte::from(inst.index()).to_u8(), index, "{src}");
+            assert_eq!(inst.field().to_u8(), field, "{src}");
+        }
+
+        // The sign of zero is significant to the enter instructions.
+        assert_eq!(assemble_instruction(" ENTA -0").sign(), Sign::Minus);
+    }
+
+    #[test]
+    fn assemble_err_invalid_address() {
+        for (src, span, value) in [
+            (" LDA 4096\n END 0", Span::from(5..9), 4096),
+            (" LDA -4096\n END 0", Span::from(5..10), -4096),
+            (" LDA 5000,1(5)\n END 0", Span::from(5..9), 5000),
+            ("B EQU 5000\n LDA B\n END 0", Span::from(16..17), 5000),
+            (
+                " ORIG 4000\n ORIG *+1\n ORIG 0\n LDA *+4096\n END 0",
+                Span::from(34..40),
+                4096,
+            ),
+        ] {
+            let ast = Ast::from_str(src).unwrap();
+            let value = make_word(value);
+
+            assert_eq!(
+                assemble(&ast, src, None),
+                Err(vec![AssemblyError {
+                    span,
+                    kind: AssemblyErrorKind::InvalidAddress { value }
+                }]),
+                "{src}"
+            );
+        }
+    }
+
+    #[test]
+    fn assemble_err_invalid_address_future_ref() {
+        for value in [-4096, 4096, 5000] {
+            let src = format!(" LDA B\n STA B\nB EQU {value}\n END 0");
+            let ast = Ast::from_str(&src).unwrap();
+            let kind =
+                AssemblyErrorKind::InvalidAddress { value: make_word(value) };
+
+            assert_eq!(
+                assemble(&ast, &src, None),
+                Err([Span::from(5..6), Span::from(12..13)]
+                    .map(|span| AssemblyError { span, kind: kind.clone() })
+                    .to_vec()),
+                "{src}"
+            );
+        }
+    }
+
+    #[test]
+    fn assemble_ok_mix_future_ref_negative() {
+        let inst = assemble_instruction(" ENTA B\nB EQU -4095");
+
+        assert_eq!(inst.address().to_i16(), -4095);
+    }
+
+    #[test]
+    fn assemble_err_undefined_symbol_only() {
+        // An unevaluated part must not also be reported as out of range.
+        for src in
+            [" LDA L+5000\n END 0", " LDA 0,L\n END 0", " HLT 0(L)\n END 0"]
+        {
+            assert_eq!(
+                assemble_error_kinds(src),
+                [AssemblyErrorKind::UndefinedSymbol {
+                    symbol: make_nonlocal("L")
+                }],
+                "{src}"
+            );
+        }
+    }
+
+    #[test]
+    fn assemble_err_division_by_zero() {
+        for (src, span) in [
+            (" CON 5/0\n END 0", Span::from(7..8)),
+            (" CON 5//0\n END 0", Span::from(8..9)),
+            (" CON 0/0\n END 0", Span::from(7..8)),
+            (" CON 0//0\n END 0", Span::from(8..9)),
+            ("Z EQU -0\n CON 5/Z\n END 0", Span::from(16..17)),
+            ("X EQU 5/0\n END 0", Span::from(8..9)),
+            (" LDA 5/0\n END 0", Span::from(7..8)),
+            (" LDA 0,5/0\n END 0", Span::from(9..10)),
+            (" LDA 0(5/0)\n END 0", Span::from(9..10)),
+            (" HLT 0(5/0)\n END 0", Span::from(9..10)),
+            (" LDA =5/0=\n END 0", Span::from(8..9)),
+            (" CON 1(5/0)\n END 0", Span::from(9..10)),
+            (" CON *-*/*\n END 0", Span::from(9..10)),
+            (" END 5/0", Span::from(7..8)),
+        ] {
+            let ast = Ast::from_str(src).unwrap();
+
+            assert_eq!(
+                assemble(&ast, src, None),
+                Err(vec![AssemblyError {
+                    span,
+                    kind: AssemblyErrorKind::DivisionByZero
+                }]),
+                "{src}"
+            );
+        }
+    }
+
+    #[test]
+    fn assemble_err_division_overflow() {
+        for (expr, dividend, divisor) in [
+            ("3//3", 3, 3),
+            ("7//3", 7, 3),
+            ("-7//3", -7, 3),
+            ("1+6//3", 7, 3),
+        ] {
+            let src = format!(" CON {expr}\n END 0");
+            let ast = Ast::from_str(&src).unwrap();
+            let kind = AssemblyErrorKind::DivisionOverflow {
+                dividend: make_word(dividend),
+                divisor: make_word(divisor),
+            };
+
+            assert_eq!(
+                assemble(&ast, &src, None),
+                Err(vec![AssemblyError {
+                    span: Span::from(5..5 + expr.len()),
+                    kind
+                }]),
+                "{src}"
+            );
+        }
+    }
+
+    #[test]
+    fn assemble_err_division_not_repeated() {
+        // The operands that follow an error are placeholders, so dividing
+        // them must not give further errors.
+        for src in
+            [" CON 1/L\n END 0", " CON 1//L\n END 0", " CON L+5//2\n END 0"]
+        {
+            assert_eq!(
+                assemble_error_kinds(src),
+                [AssemblyErrorKind::UndefinedSymbol {
+                    symbol: make_nonlocal("L")
+                }],
+                "{src}"
+            );
+        }
+
+        assert_eq!(
+            assemble_error_kinds(" CON 5/0/0//0\n END 0"),
+            [AssemblyErrorKind::DivisionByZero]
+        );
+    }
+
+    #[test]
+    fn assemble_ok_division() {
+        for (expr, value) in [
+            ("0/5", 0),
+            ("0//5", 0),
+            ("5/7", 0),
+            ("2//3", 715_827_882),
+            ("-1//2", -536_870_912),
+        ] {
+            let src = format!(" CON {expr}\n END 0");
+            let ast = Ast::from_str(&src).unwrap();
+            let program = assemble(&ast, &src, None).unwrap();
+
+            assert_eq!(program.sections[0].data, [make_word(value)], "{src}");
+        }
+    }
+
     fn error_message_cases() -> Vec<(AssemblyErrorKind, &'static str)> {
         use AssemblyErrorKind::*;
 
         vec![
             (NoEntryPoint, "no entry point, expected a `END` statement"),
             (CodeAfterEnd, "code after `END` statement is invalid"),
+            (
+                InvalidAddress { value: make_word(-5000) },
+                "address value -5000 is invalid",
+            ),
             (
                 InvalidIndex { value: make_word(-7) },
                 "index value -7 is invalid",
@@ -1529,6 +1991,14 @@ mod tests {
             (
                 FieldOutOfRange { value: make_word(46) },
                 "field out of range with value 46",
+            ),
+            (DivisionByZero, "division by zero"),
+            (
+                DivisionOverflow {
+                    dividend: make_word(7),
+                    divisor: make_word(3),
+                },
+                "quotient of 7//3 is out of range",
             ),
             (
                 RedefinedNonLocalSymbol {
