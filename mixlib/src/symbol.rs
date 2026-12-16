@@ -1,7 +1,6 @@
 //! MIX symbol utilities
 
 use std::cmp::Ordering;
-use std::error::Error;
 use std::hash::{Hash, Hasher};
 use std::ops::Index;
 use std::ops::IndexMut;
@@ -9,27 +8,35 @@ use std::slice;
 use std::str::FromStr;
 use std::{fmt, io};
 
+use thiserror::Error;
+
 use crate::bin::{Decode, Encode, EncodingError};
 
 /// An enum describing the type of error that arose during symbol name
 /// conversion.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum SymbolNameTryFromErrorKind {
     /// The symbol name was empty.
+    #[error("empty")]
     Empty,
     /// The symbol name was too long.
+    #[error("too long")]
     TooLong,
     /// No alphabetical characters in the name.
+    #[error("no alphabetic character")]
     NoAlpha,
     /// Invalid character encountered in the name.
+    #[error("bad character")]
     BadChar,
     /// The name denotes a local symbol reference: `dH`, `dB`, or `dF` for some
     /// decimal digit `d`.
+    #[error("local symbol")]
     LocalSymbol,
 }
 
 /// An error than can occur during symbol name conversion.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("{kind}")]
 pub struct SymbolNameTryFromError {
     kind: SymbolNameTryFromErrorKind,
 }
@@ -40,20 +47,6 @@ impl SymbolNameTryFromError {
         &self.kind
     }
 }
-
-impl fmt::Display for SymbolNameTryFromError {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str(match self.kind {
-            SymbolNameTryFromErrorKind::Empty => "empty",
-            SymbolNameTryFromErrorKind::TooLong => "too long",
-            SymbolNameTryFromErrorKind::NoAlpha => "no alphabetic character",
-            SymbolNameTryFromErrorKind::BadChar => "bad character",
-            SymbolNameTryFromErrorKind::LocalSymbol => "local symbol",
-        })
-    }
-}
-
-impl Error for SymbolNameTryFromError {}
 
 #[derive(Debug, Clone, Copy)]
 pub struct SymbolName {
@@ -294,16 +287,9 @@ impl From<SymbolIndex> for usize {
 }
 
 /// Error that occurs when converting and invalid symbol index.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("invalid symbol index")]
 pub struct SymbolIndexTryFromError(());
-
-impl fmt::Display for SymbolIndexTryFromError {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str("invalid symbol index")
-    }
-}
-
-impl Error for SymbolIndexTryFromError {}
 
 impl TryFrom<usize> for SymbolIndex {
     type Error = SymbolIndexTryFromError;
@@ -391,6 +377,8 @@ impl Decode for Symbol {
 
 #[cfg(test)]
 mod tests {
+    use std::error::Error;
+
     use super::*;
 
     #[test]
@@ -448,5 +436,46 @@ mod tests {
                 kind: SymbolNameTryFromErrorKind::NoAlpha
             })
         );
+    }
+
+    fn error_message_cases() -> [(SymbolNameTryFromErrorKind, &'static str); 5]
+    {
+        use SymbolNameTryFromErrorKind::*;
+
+        [
+            (Empty, "empty"),
+            (TooLong, "too long"),
+            (NoAlpha, "no alphabetic character"),
+            (BadChar, "bad character"),
+            (LocalSymbol, "local symbol"),
+        ]
+    }
+
+    #[test]
+    fn symbol_name_try_from_error_display() {
+        for (kind, message) in error_message_cases() {
+            let error = SymbolNameTryFromError { kind };
+
+            assert_eq!(error.to_string(), message);
+            assert!(Error::source(&error).is_none());
+        }
+    }
+
+    #[test]
+    fn symbol_index_try_from_error_display() {
+        assert_eq!(
+            SymbolIndexTryFromError(()).to_string(),
+            "invalid symbol index"
+        );
+    }
+
+    #[test]
+    fn symbol_name_try_from_error_kind_display() {
+        fn assert_error<E: Error>(_: &E) {}
+
+        for (kind, message) in error_message_cases() {
+            assert_error(&kind);
+            assert_eq!(kind.to_string(), message);
+        }
     }
 }

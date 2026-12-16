@@ -1,40 +1,31 @@
 use std::hash::{Hash, Hasher};
 use std::str::FromStr;
-use std::{error, fmt, mem};
+use std::{fmt, mem};
+
+use thiserror::Error;
 
 use crate::asm::OpCode;
 use crate::dev::DeviceUnit;
 use crate::num::{Byte, FieldSpec, Short, Sign, Word};
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Error)]
+#[error("invalid operation")]
 pub struct InvalidOpError(());
 
-impl fmt::Display for InvalidOpError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("invalid operation")
-    }
-}
-
-impl error::Error for InvalidOpError {}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Error)]
+#[error("invalid instruction index")]
 pub struct InvalidInstructionIndexError(());
 
-impl fmt::Display for InvalidInstructionIndexError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("invalid instruction index")
-    }
-}
-
-impl error::Error for InvalidInstructionIndexError {}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Error)]
 pub enum InvalidInstructionErrorKind {
+    #[error("invalid instruction: invalid index")]
     InvalidIndex,
+    #[error("invalid instruction: invalid field")]
     InvalidField,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Error)]
+#[error("{kind}")]
 pub struct InvalidInstructionError {
     kind: InvalidInstructionErrorKind,
 }
@@ -44,21 +35,6 @@ impl InvalidInstructionError {
         self.kind
     }
 }
-
-impl fmt::Display for InvalidInstructionError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.kind {
-            InvalidInstructionErrorKind::InvalidIndex => {
-                f.write_str("invalid instruction: invalid index")
-            }
-            InvalidInstructionErrorKind::InvalidField => {
-                f.write_str("invalid instruction: invalid field")
-            }
-        }
-    }
-}
-
-impl error::Error for InvalidInstructionError {}
 
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -1407,4 +1383,51 @@ define_inst! {
     opcode = Compare5,      name = CMP5(5), field = FieldSpec,  time = 2,  docs = compare_index_docs!("CMP5", "I5");
     opcode = Compare6,      name = CMP6(5), field = FieldSpec,  time = 2,  docs = compare_index_docs!("CMP6", "I6");
     opcode = CompareX,      name = CMPX(5), field = FieldSpec,  time = 2,  docs = compare_docs!("CMPX", "X");
+}
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error;
+
+    use super::*;
+
+    fn error_message_cases() -> [(InvalidInstructionErrorKind, &'static str); 2]
+    {
+        use InvalidInstructionErrorKind::*;
+
+        [
+            (InvalidIndex, "invalid instruction: invalid index"),
+            (InvalidField, "invalid instruction: invalid field"),
+        ]
+    }
+
+    #[test]
+    fn invalid_instruction_error_display() {
+        for (kind, message) in error_message_cases() {
+            assert_eq!(InvalidInstructionError { kind }.to_string(), message);
+        }
+    }
+
+    #[test]
+    fn invalid_op_error_display() {
+        assert_eq!(InvalidOpError(()).to_string(), "invalid operation");
+    }
+
+    #[test]
+    fn invalid_instruction_index_error_display() {
+        assert_eq!(
+            InvalidInstructionIndexError(()).to_string(),
+            "invalid instruction index"
+        );
+    }
+
+    #[test]
+    fn invalid_instruction_error_kind_display() {
+        fn assert_error<E: Error>(_: &E) {}
+
+        for (kind, message) in error_message_cases() {
+            assert_error(&kind);
+            assert_eq!(kind.to_string(), message);
+        }
+    }
 }

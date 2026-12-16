@@ -1,8 +1,8 @@
 use std::cmp::Ordering;
-use std::error;
-use std::fmt;
 use std::hash::Hash;
 use std::ops::Neg;
+
+use thiserror::Error;
 
 use crate::asm::{
     Instruction, InstructionIndex, InvalidInstructionError, Op, OpCode,
@@ -24,32 +24,100 @@ pub use breakpoints::*;
 pub use machine::*;
 pub use register::*;
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Error)]
 pub enum EmulatorErrorKind {
-    InvalidInstruction(InvalidInstructionError),
+    #[error(transparent)]
+    InvalidInstruction(#[from] InvalidInstructionError),
+    #[error("address overflowed during indexing")]
     IndexingOverflow,
+    #[error("value loaded into index register is out of range")]
     LoadIndexOverflow,
+    #[error("index register overflowed")]
     IncIndexOverflow,
+    #[error("shift amount is negative")]
     NegativeShift,
+    #[error("instruction location is out of bounds")]
     LocationOutOfBounds,
+    #[error("cannot load from invalid memory address {0}")]
     LoadMemoryOutOfBounds(Short),
+    #[error("cannot store to invalid memory address {0}")]
     StoreMemoryOutOfBounds(Short),
+    #[error(
+        "cannot load from memory address {1}: \
+         in use by device unit {unit}",
+        unit = .0.to_usize()
+    )]
     LoadMemoryConflict(DeviceUnit, MemoryAddress),
+    #[error(
+        "cannot store to memory address {1}: \
+         in use by device unit {unit}",
+        unit = .0.to_usize()
+    )]
     StoreMemoryConflict(DeviceUnit, MemoryAddress),
+    #[error("device does not support output")]
     DeviceOutputUnsupported,
+    #[error(
+        "cannot output to device unit {unit}: \
+         block at address {1} is out of bounds",
+        unit = .0.to_usize()
+    )]
     DeviceOutputOutOfBounds(DeviceUnit, Short),
+    #[error(
+        "cannot output from memory addresses {start} to {last}: \
+         in use by device unit {unit}",
+        unit = .0.to_usize(),
+        start = .1.start,
+        last = .1.last
+    )]
     DeviceOutputConflict(DeviceUnit, MemoryRange),
+    #[error("device does not support input")]
     DeviceInputUnsupported,
+    #[error(
+        "cannot input from device unit {unit}: \
+         block at address {1} is out of bounds",
+        unit = .0.to_usize()
+    )]
     DeviceInputOutOfBounds(DeviceUnit, Short),
+    #[error(
+        "cannot input to memory addresses {start} to {last}: \
+         in use by device unit {unit}",
+        unit = .0.to_usize(),
+        start = .1.start,
+        last = .1.last
+    )]
     DeviceInputConflict(DeviceUnit, MemoryRange),
+    #[error(
+        "cannot move from address {0} with length {1}: \
+         source is out of bounds"
+    )]
     MoveSrcOutOfBounds(Short, Byte),
+    #[error(
+        "cannot move to address {0} with length {1}: \
+         destination is out of bounds"
+    )]
     MoveDestOutOfBounds(Short, Byte),
+    #[error(
+        "cannot move from memory addresses {start} to {last}: \
+         in use by device unit {unit}",
+        unit = .0.to_usize(),
+        start = .1.start,
+        last = .1.last
+    )]
     MoveSrcConflict(DeviceUnit, MemoryRange),
+    #[error(
+        "cannot move to memory addresses {start} to {last}: \
+         in use by device unit {unit}",
+        unit = .0.to_usize(),
+        start = .1.start,
+        last = .1.last
+    )]
     MoveDestConflict(DeviceUnit, MemoryRange),
+    #[error("no device at unit {unit}", unit = .0.to_usize())]
     NoDevice(DeviceUnit),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Error)]
+#[error("{kind}")]
 pub struct EmulatorError {
     kind: EmulatorErrorKind,
 }
@@ -63,14 +131,6 @@ impl EmulatorError {
         self.kind
     }
 }
-
-impl fmt::Display for EmulatorError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!()
-    }
-}
-
-impl error::Error for EmulatorError {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum StopReason {
@@ -211,8 +271,7 @@ impl Emulator {
             .map_err(|_| EmulatorErrorKind::LocationOutOfBounds)?;
 
         let inst_word = self.try_mem_read(self.inst_location, None)?;
-        self.inst = Instruction::try_from(inst_word)
-            .map_err(|e| EmulatorErrorKind::InvalidInstruction(e))?;
+        self.inst = Instruction::try_from(inst_word)?;
 
         // Perform indexing. Must always do this to catch overflow errors.
         self.inst_indexed_address = self.try_indexing()?;
@@ -811,11 +870,11 @@ impl Emulator {
 
         self.machine.bus_mut().try_mem_move(read_range, write_range).map_err(
             |e| match e {
-                MemMoveError::ReadConflict(unit) => {
-                    EmulatorErrorKind::MoveSrcConflict(unit, read_range)
+                MemMoveError::ReadConflict(e) => {
+                    EmulatorErrorKind::MoveSrcConflict(e.unit, read_range)
                 }
-                MemMoveError::WriteConflict(unit) => {
-                    EmulatorErrorKind::MoveDestConflict(unit, write_range)
+                MemMoveError::WriteConflict(e) => {
+                    EmulatorErrorKind::MoveDestConflict(e.unit, write_range)
                 }
             },
         )?;
@@ -1023,9 +1082,11 @@ impl Emulator {
 
         self.machine.bus_mut().start_input(unit, range, block).map_err(
             |e| match e {
-                StartInputError::NoDevice => EmulatorErrorKind::NoDevice(unit),
-                StartInputError::WriteConflict(other_unit) => {
-                    EmulatorErrorKind::DeviceInputConflict(other_unit, range)
+                StartInputError::NoDevice(_) => {
+                    EmulatorErrorKind::NoDevice(unit)
+                }
+                StartInputError::WriteConflict(e) => {
+                    EmulatorErrorKind::DeviceInputConflict(e.unit, range)
                 }
             },
         )?;
@@ -1046,11 +1107,11 @@ impl Emulator {
 
         self.machine.bus_mut().start_output(unit, range, block).map_err(
             |e| match e {
-                StartOutputError::NoDevice => {
+                StartOutputError::NoDevice(_) => {
                     EmulatorErrorKind::NoDevice(unit)
                 }
-                StartOutputError::ReadConflict(other_unit) => {
-                    EmulatorErrorKind::DeviceOutputConflict(other_unit, range)
+                StartOutputError::ReadConflict(e) => {
+                    EmulatorErrorKind::DeviceOutputConflict(e.unit, range)
                 }
             },
         )?;
@@ -1063,4 +1124,119 @@ impl Emulator {
 
 fn cond_neg<T: Neg<Output = T>>(value: T, negate: bool) -> T {
     if negate { -value } else { value }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error;
+
+    use crate::{byte, short, word};
+
+    use super::*;
+
+    fn error_message_cases() -> Vec<(EmulatorErrorKind, &'static str)> {
+        use EmulatorErrorKind::*;
+
+        let unit = DeviceUnit::CardReader;
+        let address = MemoryAddress::from(100u8);
+        let range = MemoryRange::from_address_len(address, 16).unwrap();
+        let invalid_instruction =
+            Instruction::try_from(word![+, 0, 0, 7, 0, 0]).unwrap_err();
+
+        vec![
+            (
+                InvalidInstruction(invalid_instruction),
+                "invalid instruction: invalid index",
+            ),
+            (IndexingOverflow, "address overflowed during indexing"),
+            (
+                LoadIndexOverflow,
+                "value loaded into index register is out of range",
+            ),
+            (IncIndexOverflow, "index register overflowed"),
+            (NegativeShift, "shift amount is negative"),
+            (LocationOutOfBounds, "instruction location is out of bounds"),
+            (
+                LoadMemoryOutOfBounds(short!(-5)),
+                "cannot load from invalid memory address -5",
+            ),
+            (
+                StoreMemoryOutOfBounds(short!(4001)),
+                "cannot store to invalid memory address 4001",
+            ),
+            (
+                LoadMemoryConflict(unit, address),
+                "cannot load from memory address 100: \
+                 in use by device unit 16",
+            ),
+            (
+                StoreMemoryConflict(unit, address),
+                "cannot store to memory address 100: \
+                 in use by device unit 16",
+            ),
+            (DeviceOutputUnsupported, "device does not support output"),
+            (
+                DeviceOutputOutOfBounds(unit, short!(3999)),
+                "cannot output to device unit 16: \
+                 block at address 3999 is out of bounds",
+            ),
+            (
+                DeviceOutputConflict(unit, range),
+                "cannot output from memory addresses 100 to 115: \
+                 in use by device unit 16",
+            ),
+            (DeviceInputUnsupported, "device does not support input"),
+            (
+                DeviceInputOutOfBounds(unit, short!(3990)),
+                "cannot input from device unit 16: \
+                 block at address 3990 is out of bounds",
+            ),
+            (
+                DeviceInputConflict(unit, range),
+                "cannot input to memory addresses 100 to 115: \
+                 in use by device unit 16",
+            ),
+            (
+                MoveSrcOutOfBounds(short!(3998), byte!(5)),
+                "cannot move from address 3998 with length 5: \
+                 source is out of bounds",
+            ),
+            (
+                MoveDestOutOfBounds(short!(-1), byte!(5)),
+                "cannot move to address -1 with length 5: \
+                 destination is out of bounds",
+            ),
+            (
+                MoveSrcConflict(unit, range),
+                "cannot move from memory addresses 100 to 115: \
+                 in use by device unit 16",
+            ),
+            (
+                MoveDestConflict(unit, range),
+                "cannot move to memory addresses 100 to 115: \
+                 in use by device unit 16",
+            ),
+            (NoDevice(unit), "no device at unit 16"),
+        ]
+    }
+
+    #[test]
+    fn emulator_error_display() {
+        for (kind, message) in error_message_cases() {
+            let error = EmulatorError { kind };
+
+            assert_eq!(error.to_string(), message);
+            assert!(Error::source(&error).is_none());
+        }
+    }
+
+    #[test]
+    fn emulator_error_kind_display() {
+        fn assert_error<E: Error>(_: &E) {}
+
+        for (kind, message) in error_message_cases() {
+            assert_error(&kind);
+            assert_eq!(kind.to_string(), message);
+        }
+    }
 }

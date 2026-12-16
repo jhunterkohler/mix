@@ -1,20 +1,13 @@
-use std::error;
-use std::fmt;
 use std::mem;
+
+use thiserror::Error;
 
 use crate::num::LocationCounter;
 use crate::num::{Short, Word};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[error("invalid register conversion")]
 pub struct TryFromRegError(());
-
-impl fmt::Display for TryFromRegError {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str("invalid register conversion")
-    }
-}
-
-impl error::Error for TryFromRegError {}
 
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -194,5 +187,18 @@ impl MachineRegisters {
             IndexReg::I5 => self.reg_i5 = value,
             IndexReg::I6 => self.reg_i6 = value,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn try_from_reg_error_display() {
+        assert_eq!(
+            TryFromRegError(()).to_string(),
+            "invalid register conversion"
+        );
     }
 }

@@ -5,12 +5,13 @@
 //! not all MIX systems have this.
 
 use std::cmp::Ordering;
-use std::error;
 use std::fmt::{self, Write as _};
 use std::hash::{Hash, Hasher};
 use std::io;
 use std::mem;
 use std::ops::{Mul, Neg};
+
+use thiserror::Error;
 
 use crate::bin::{Decode, Encode, EncodingError};
 use crate::mem::MemoryAddress;
@@ -21,16 +22,9 @@ mod repr;
 pub(crate) use repr::*;
 
 /// An error that can be returned when converting to between integral types.
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Error)]
+#[error("out of range integral type conversion")]
 pub struct TryFromIntError(pub(crate) ());
-
-impl fmt::Display for TryFromIntError {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str("out of range integral type conversion")
-    }
-}
-
-impl error::Error for TryFromIntError {}
 
 /// Enumeration representing numeric signs.
 #[repr(u8)]
@@ -1681,16 +1675,9 @@ const FIELD_SPEC_MASKS: [Option<FieldSpecMasks>; 64] = {
     masks
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Error)]
+#[error("invalid field specification")]
 pub struct InvalidFieldSpecError(());
-
-impl fmt::Display for InvalidFieldSpecError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("invalid field specification")
-    }
-}
-
-impl error::Error for InvalidFieldSpecError {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FieldSpec {
@@ -1734,5 +1721,26 @@ impl TryFrom<Byte> for FieldSpec {
 
     fn try_from(value: Byte) -> Result<Self, Self::Error> {
         Self::from_byte(value).ok_or(InvalidFieldSpecError(()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn try_from_int_error_display() {
+        assert_eq!(
+            TryFromIntError(()).to_string(),
+            "out of range integral type conversion"
+        );
+    }
+
+    #[test]
+    fn invalid_field_spec_error_display() {
+        assert_eq!(
+            InvalidFieldSpecError(()).to_string(),
+            "invalid field specification"
+        );
     }
 }

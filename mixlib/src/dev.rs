@@ -23,10 +23,11 @@
 //! The device adapters included function synchronously and thus are always
 //! ready unlike real MIX hardware.
 
-use std::error;
 use std::fmt;
 use std::io;
 use std::mem;
+
+use thiserror::Error;
 
 use crate::bin::Decode;
 use crate::bin::Encode;
@@ -102,16 +103,9 @@ impl DeviceKind {
 
 /// Error returned by [`DeviceUnit::try_from`] when a value is not a valid
 /// unit number (i.e., greater than [`DeviceUnit::MAX`]).
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Error)]
+#[error("invalid device unit")]
 pub struct InvalidDeviceUnitError(());
-
-impl fmt::Display for InvalidDeviceUnitError {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str("invalid device unit")
-    }
-}
-
-impl error::Error for InvalidDeviceUnitError {}
 
 /// A MIX device unit number, from 0 ([`Tape0`](DeviceUnit::Tape0)) through
 /// 20 ([`PaperTape`](DeviceUnit::PaperTape)).
@@ -325,22 +319,12 @@ impl<R: io::Read> WordRead for R {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("invalid output character '{byte}' at position '{pos}'")]
 pub struct InvalidOutputCharError {
     pub pos: usize,
     pub byte: Byte,
 }
-
-impl fmt::Display for InvalidOutputCharError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_fmt(format_args!(
-            "invalid output character '{}' at position '{}'",
-            self.byte, self.pos
-        ))
-    }
-}
-
-impl error::Error for InvalidOutputCharError {}
 
 impl From<InvalidOutputCharError> for io::Error {
     fn from(value: InvalidOutputCharError) -> Self {
@@ -386,22 +370,12 @@ pub trait CharRead {
     ) -> io::Result<()>;
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("invalid input character '{ch:?}' at position {pos}")]
 pub struct InvalidInputCharError {
     pub pos: usize,
     pub ch: char,
 }
-
-impl fmt::Display for InvalidInputCharError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_fmt(format_args!(
-            "invalid input character '{:?}' at position {}",
-            self.ch, self.pos
-        ))
-    }
-}
-
-impl error::Error for InvalidInputCharError {}
 
 impl From<InvalidInputCharError> for io::Error {
     fn from(value: InvalidInputCharError) -> Self {
@@ -445,5 +419,46 @@ impl<R: io::BufRead> CharRead for R {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_device_unit_error_display() {
+        assert_eq!(
+            InvalidDeviceUnitError(()).to_string(),
+            "invalid device unit"
+        );
+    }
+
+    #[test]
+    fn invalid_output_char_error_display() {
+        let error = InvalidOutputCharError { pos: 12, byte: Byte::MAX };
+        let message = "invalid output character '63' at position '12'";
+
+        assert_eq!(error.to_string(), message);
+
+        let io_error = io::Error::from(error);
+
+        assert_eq!(io_error.kind(), io::ErrorKind::Other);
+        assert_eq!(io_error.to_string(), message);
+        assert!(io_error.downcast::<InvalidOutputCharError>().is_ok());
+    }
+
+    #[test]
+    fn invalid_input_char_error_display() {
+        let error = InvalidInputCharError { pos: 7, ch: '\n' };
+        let message = "invalid input character ''\\n'' at position 7";
+
+        assert_eq!(error.to_string(), message);
+
+        let io_error = io::Error::from(error);
+
+        assert_eq!(io_error.kind(), io::ErrorKind::Other);
+        assert_eq!(io_error.to_string(), message);
+        assert!(io_error.downcast::<InvalidInputCharError>().is_ok());
     }
 }

@@ -5,14 +5,14 @@
 //! be returned on decoding operations contained by a [`std::io::Error`].
 
 use std::collections::HashMap;
-use std::error;
 use std::ffi::{OsStr, OsString};
-use std::fmt;
 use std::hash::{BuildHasher, Hash};
 use std::io;
 use std::mem;
 use std::mem::MaybeUninit;
 use std::path::{Path, PathBuf};
+
+use thiserror::Error;
 
 // `Encode` and `Decode` define a simple, length-prefixed little-endian
 // binary encoding for the types used in mixlib's on-disk formats.
@@ -37,7 +37,8 @@ pub(crate) trait Decode: Sized {
 }
 
 /// Error returned when decoding encounters malformed or truncated input.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Error)]
+#[error("invalid encoding")]
 pub struct EncodingError(pub(crate) ());
 
 impl EncodingError {
@@ -52,14 +53,6 @@ impl EncodingError {
         }
     }
 }
-
-impl fmt::Display for EncodingError {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.write_str("invalid encoding")
-    }
-}
-
-impl error::Error for EncodingError {}
 
 impl From<EncodingError> for io::Error {
     fn from(value: EncodingError) -> Self {
@@ -397,3 +390,22 @@ impl_tuple_encoding! { T0:0, T1:1, T2:2 }
 impl_tuple_encoding! { T0:0, T1:1, T2:2, T3:3 }
 impl_tuple_encoding! { T0:0, T1:1, T2:2, T3:3, T4:4 }
 impl_tuple_encoding! { T0:0, T1:1, T2:2, T3:3, T4:4, T5:5 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encoding_error_display() {
+        assert_eq!(EncodingError(()).to_string(), "invalid encoding");
+    }
+
+    #[test]
+    fn encoding_error_into_io_error() {
+        let error = io::Error::from(EncodingError(()));
+
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(error.to_string(), "invalid encoding");
+        assert!(error.downcast::<EncodingError>().is_ok());
+    }
+}

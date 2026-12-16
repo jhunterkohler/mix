@@ -1,4 +1,5 @@
 use arrayvec::ArrayVec;
+use thiserror::Error;
 
 use crate::dev::{Device, DeviceList, DeviceUnit};
 use crate::mem::{Memory, MemoryAddress, MemoryRange};
@@ -52,65 +53,41 @@ impl DeviceOpList {
     }
 }
 
+#[derive(Debug, Error)]
+#[error("no device")]
 pub struct NoDeviceError;
 
+#[derive(Debug, Error)]
+#[error("read conflicts with device unit {}", .unit.to_usize())]
 pub struct ReadConflictError {
     pub unit: DeviceUnit,
 }
 
+#[derive(Debug, Error)]
+#[error("write conflicts with device unit {}", .unit.to_usize())]
 pub struct WriteConflictError {
     pub unit: DeviceUnit,
 }
 
+#[derive(Debug, Error)]
+#[error(transparent)]
 pub enum StartInputError {
-    NoDevice,
-    WriteConflict(DeviceUnit),
+    NoDevice(#[from] NoDeviceError),
+    WriteConflict(#[from] WriteConflictError),
 }
 
-impl From<NoDeviceError> for StartInputError {
-    fn from(_value: NoDeviceError) -> Self {
-        StartInputError::NoDevice
-    }
-}
-
-impl From<WriteConflictError> for StartInputError {
-    fn from(value: WriteConflictError) -> Self {
-        StartInputError::WriteConflict(value.unit)
-    }
-}
-
+#[derive(Debug, Error)]
+#[error(transparent)]
 pub enum StartOutputError {
-    NoDevice,
-    ReadConflict(DeviceUnit),
+    NoDevice(#[from] NoDeviceError),
+    ReadConflict(#[from] ReadConflictError),
 }
 
-impl From<NoDeviceError> for StartOutputError {
-    fn from(_value: NoDeviceError) -> Self {
-        StartOutputError::NoDevice
-    }
-}
-
-impl From<ReadConflictError> for StartOutputError {
-    fn from(value: ReadConflictError) -> Self {
-        StartOutputError::ReadConflict(value.unit)
-    }
-}
-
+#[derive(Debug, Error)]
+#[error(transparent)]
 pub enum MemMoveError {
-    ReadConflict(DeviceUnit),
-    WriteConflict(DeviceUnit),
-}
-
-impl From<ReadConflictError> for MemMoveError {
-    fn from(value: ReadConflictError) -> Self {
-        MemMoveError::ReadConflict(value.unit)
-    }
-}
-
-impl From<WriteConflictError> for MemMoveError {
-    fn from(value: WriteConflictError) -> Self {
-        MemMoveError::WriteConflict(value.unit)
-    }
+    ReadConflict(#[from] ReadConflictError),
+    WriteConflict(#[from] WriteConflictError),
 }
 
 #[derive(Debug, Default)]
@@ -327,5 +304,46 @@ impl Bus {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bus_error_display() {
+        let unit = DeviceUnit::CardReader;
+        let read = "read conflicts with device unit 16";
+        let write = "write conflicts with device unit 16";
+
+        assert_eq!(NoDeviceError.to_string(), "no device");
+        assert_eq!(ReadConflictError { unit }.to_string(), read);
+        assert_eq!(WriteConflictError { unit }.to_string(), write);
+
+        assert_eq!(
+            StartInputError::from(NoDeviceError).to_string(),
+            "no device"
+        );
+        assert_eq!(
+            StartInputError::from(WriteConflictError { unit }).to_string(),
+            write
+        );
+        assert_eq!(
+            StartOutputError::from(NoDeviceError).to_string(),
+            "no device"
+        );
+        assert_eq!(
+            StartOutputError::from(ReadConflictError { unit }).to_string(),
+            read
+        );
+        assert_eq!(
+            MemMoveError::from(ReadConflictError { unit }).to_string(),
+            read
+        );
+        assert_eq!(
+            MemMoveError::from(WriteConflictError { unit }).to_string(),
+            write
+        );
     }
 }

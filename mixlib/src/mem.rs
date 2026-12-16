@@ -1,7 +1,8 @@
-use std::error;
 use std::fmt;
 use std::io;
 use std::ops::{Index, IndexMut, Range};
+
+use thiserror::Error;
 
 use crate::bin::{Decode, Encode, EncodingError};
 use crate::num::{FieldSpec, LocationCounter, Short, Word, impl_int_repr};
@@ -80,16 +81,9 @@ impl Decode for MemoryAddress {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Error)]
+#[error("invalid memory range")]
 pub struct InvalidMemoryRangeError(());
-
-impl fmt::Display for InvalidMemoryRangeError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("invalid memory range")
-    }
-}
-
-impl error::Error for InvalidMemoryRangeError {}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct MemoryRange {
@@ -228,5 +222,18 @@ impl Index<MemoryRange> for Memory {
 impl IndexMut<MemoryRange> for Memory {
     fn index_mut(&mut self, index: MemoryRange) -> &mut Self::Output {
         unsafe { self.data.get_unchecked_mut(index.to_range_usize()) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_memory_range_error_display() {
+        assert_eq!(
+            InvalidMemoryRangeError(()).to_string(),
+            "invalid memory range"
+        );
     }
 }

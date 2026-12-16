@@ -1,9 +1,10 @@
 //! MIX characters.
 
-use std::error;
 use std::fmt::{self, Write};
 use std::io;
 use std::mem::transmute;
+
+use thiserror::Error;
 
 use crate::bin::{Decode, Encode, EncodingError};
 use crate::num::Byte;
@@ -319,16 +320,9 @@ impl From<Char> for u8 {
 }
 
 /// An error that can be returned when converting to between character types.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[error("converted value is an invalid character")]
 pub struct TryFromCharError(());
-
-impl error::Error for TryFromCharError {}
-
-impl fmt::Display for TryFromCharError {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str("converted value is an invalid character")
-    }
-}
 
 impl TryFrom<char> for Char {
     type Error = TryFromCharError;
@@ -376,5 +370,18 @@ impl Encode for Char {
 impl Decode for Char {
     fn decode<R: io::Read>(r: R) -> io::Result<Self> {
         Char::try_from(u8::decode(r)?).map_err(|_| EncodingError(()).into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn try_from_char_error_display() {
+        assert_eq!(
+            TryFromCharError(()).to_string(),
+            "converted value is an invalid character"
+        );
     }
 }

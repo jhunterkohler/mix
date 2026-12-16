@@ -1,9 +1,8 @@
-use std::error;
-use std::fmt;
 use std::str::Chars;
 use std::str::FromStr;
 
 use rustc_hash::FxHashSet;
+use thiserror::Error;
 
 use crate::asm::Op;
 use crate::ast::*;
@@ -12,28 +11,46 @@ use crate::source::Span;
 use crate::symbol::{SymbolIndex, SymbolName};
 
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum ParseErrorKind {
+    #[error("invalid string, bad character")]
     InvalidAlfStringBadChar(Span),
+    #[error("invalid string, too long")]
     InvalidAlfStringTooLong,
+    #[error("invalid number, too long")]
     InvalidNumberTooLong,
+    #[error("invalid number, bad character")]
     InvalidNumberBadChar(Span),
+    #[error("invalid constant, too long")]
     InvalidLiteralConstantTooLong,
+    #[error("invalid operator")]
     InvalidOp,
+    #[error("invalid symbol, no letters")]
     InvalidSymbolNoAlpha,
+    #[error("invalid symbol, too long")]
     InvalidSymbolTooLong,
+    #[error("invalid symbol, bad character")]
     InvalidSymbolBadChar(Span),
+    #[error("invalid local symbol usage")]
     InvalidLocalSymbol,
+    #[error("unclosed alf string, expected '\"'")]
     UnclosedAlfString,
+    #[error("unclosed constant, expected '='")]
     UnclosedLiteralConstant,
+    #[error("unclosed F-part, expected ')'")]
     UnclosedFPart,
+    #[error("unexpected characters")]
     UnexpectedChar,
+    #[error("unexpected EOF")]
     UnexpectedEOF,
+    #[error("unexpected new line")]
     UnexpectedNewLine,
+    #[error("unsupported source length")]
     SourceTooLong,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("{kind}")]
 pub struct ParseError {
     span: Span,
     kind: ParseErrorKind,
@@ -48,33 +65,6 @@ impl ParseError {
         &self.kind
     }
 }
-
-impl fmt::Display for ParseError {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        use ParseErrorKind::*;
-        f.write_str(match self.kind {
-            InvalidAlfStringBadChar(_) => "invalid string, bad character",
-            InvalidAlfStringTooLong => "invalid string, too long",
-            InvalidNumberTooLong => "invalid number, too long",
-            InvalidNumberBadChar(_) => "invalid number, bad character",
-            InvalidLiteralConstantTooLong => "invalid constant, too long",
-            InvalidOp => "invalid operator",
-            InvalidSymbolNoAlpha => "invalid symbol, no letters",
-            InvalidSymbolTooLong => "invalid symbol, too long",
-            InvalidSymbolBadChar(_) => "invalid symbol, bad character",
-            UnclosedAlfString => "unclosed alf string, expected '\"'",
-            UnclosedLiteralConstant => "unclosed constant, expected '='",
-            UnclosedFPart => "unclosed F-part, expected ')'",
-            UnexpectedChar => "unexpected characters",
-            UnexpectedEOF => "unexpected EOF",
-            UnexpectedNewLine => "unexpected new line",
-            InvalidLocalSymbol => "invalid local symbol usage",
-            SourceTooLong => "unsupported source length",
-        })
-    }
-}
-
-impl error::Error for ParseError {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum WValueOp {
@@ -851,6 +841,8 @@ impl FromStr for Ast {
 
 #[cfg(test)]
 mod tests {
+    use std::error::Error;
+
     use super::*;
 
     fn sym_name(name: &str) -> SymbolName {
@@ -1986,5 +1978,51 @@ mod tests {
         let mut parser = Parser::new("L EQU 0 comment\n* COMMENT \n CON 0 \n");
 
         assert_eq!(parser.parse_ast().unwrap().lines.len(), 2);
+    }
+
+    fn error_message_cases() -> [(ParseErrorKind, &'static str); 17] {
+        use ParseErrorKind::*;
+
+        let span = Span::new(0, 1);
+
+        [
+            (InvalidAlfStringBadChar(span), "invalid string, bad character"),
+            (InvalidAlfStringTooLong, "invalid string, too long"),
+            (InvalidNumberTooLong, "invalid number, too long"),
+            (InvalidNumberBadChar(span), "invalid number, bad character"),
+            (InvalidLiteralConstantTooLong, "invalid constant, too long"),
+            (InvalidOp, "invalid operator"),
+            (InvalidSymbolNoAlpha, "invalid symbol, no letters"),
+            (InvalidSymbolTooLong, "invalid symbol, too long"),
+            (InvalidSymbolBadChar(span), "invalid symbol, bad character"),
+            (InvalidLocalSymbol, "invalid local symbol usage"),
+            (UnclosedAlfString, "unclosed alf string, expected '\"'"),
+            (UnclosedLiteralConstant, "unclosed constant, expected '='"),
+            (UnclosedFPart, "unclosed F-part, expected ')'"),
+            (UnexpectedChar, "unexpected characters"),
+            (UnexpectedEOF, "unexpected EOF"),
+            (UnexpectedNewLine, "unexpected new line"),
+            (SourceTooLong, "unsupported source length"),
+        ]
+    }
+
+    #[test]
+    fn parse_error_display() {
+        for (kind, message) in error_message_cases() {
+            let error = ParseError { span: Span::new(1, 2), kind };
+
+            assert_eq!(error.to_string(), message);
+            assert!(Error::source(&error).is_none());
+        }
+    }
+
+    #[test]
+    fn parse_error_kind_display() {
+        fn assert_error<E: Error>(_: &E) {}
+
+        for (kind, message) in error_message_cases() {
+            assert_error(&kind);
+            assert_eq!(kind.to_string(), message);
+        }
     }
 }

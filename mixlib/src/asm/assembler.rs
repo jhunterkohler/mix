@@ -1,6 +1,4 @@
 use std::collections::hash_map::Entry;
-use std::error::Error;
-use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::mem;
 use std::path::PathBuf;
@@ -8,6 +6,7 @@ use std::path::PathBuf;
 use line_index::LineIndex;
 use rustc_hash::FxHashMap;
 use siphasher::sip::SipHasher13;
+use thiserror::Error;
 
 use crate::asm::{Instruction, InvalidInstructionErrorKind, Op};
 use crate::ast::*;
@@ -21,19 +20,23 @@ use super::*;
 
 /// Enum storing the type of an error that can arise during assembly.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum AssemblyErrorKind {
     /// No entry point was given in the program. That is, no `END` instruction
     /// was encountered before assembly completed.
+    #[error("No entry point. Expected a `END` statement.")]
     NoEntryPoint,
     /// There was lines of code after `END` was encountered.
+    #[error("Code after `END` statement is invalid.")]
     CodeAfterEnd,
     /// An invalid index value was encountered.
+    #[error("Index value {value} is invalid.")]
     InvalidIndex {
         /// The evaluated index.
         value: Word,
     },
     /// An invalid field value was encountered for a given MIX operation.
+    #[error("Field value {value} is invalid for operation {op}.")]
     InvalidField {
         /// The MIX operation being assembled during the error.
         op: Op,
@@ -41,22 +44,26 @@ pub enum AssemblyErrorKind {
         value: Word,
     },
     /// An undefined symbol was referenced during evaluation.
+    #[error("Undefined {} symbol {symbol}.", symbol_scope(*symbol))]
     UndefinedSymbol {
         /// The symbol found to be undefined.
         symbol: Symbol,
     },
     /// A literal number was found to be out of the range of [`Word`].
+    #[error("Number out of range with value {number}")]
     NumberOutOfRange {
         /// The raw literal number value.
         number: u64,
     },
     /// A W-value field was out of range. That is, it was an invalid field
     /// specification.
+    #[error("Field out of range with value {value}")]
     FieldOutOfRange {
         /// The evaluated value of the field.
         value: Word,
     },
     /// A non-local symbol was redefined.
+    #[error("Redefined non-local symbol {name}.")]
     RedefinedNonLocalSymbol {
         /// The first definition of the symbol.
         definition: Span,
@@ -64,33 +71,49 @@ pub enum AssemblyErrorKind {
         name: SymbolName,
     },
     /// The assembler attempted to place multiple pieces of data at an address.
+    #[error("Assembler tried to write multiple times to memory at {address}.")]
     MultipleDataAtAddress {
         /// The memory address attempted to be assembled to.
         address: MemoryAddress,
     },
     /// An invalid location counter value was given after `ORIG`.
+    #[error("Invalid location {value}.")]
     InvalidLocation {
         /// The evaluated W-value.
         value: Word,
     },
     /// The (4:5) field of the W-value after `END` did not correspond to a
     /// valid memory address.
+    #[error("Invalid entry point {value}.")]
     InvalidEntryPoint {
         /// The (4:5) field of the evaluated W-value.
         value: Word,
     },
     /// An operation required storing data while the assembler's location
     /// counter was not a valid memory address.
+    #[error(
+        "Location counter is an invalid address with value {location_counter}."
+    )]
     LocationIsInvalidAddress {
         /// The current location counter in the assembly process.
         location_counter: LocationCounter,
     },
     /// The location counter overflowed during assembly.
+    #[error("Location counter overflowed during assembly.")]
     LocationCounterOverflow,
 }
 
+/// Describes the scope of `symbol` for use in error messages.
+fn symbol_scope(symbol: Symbol) -> &'static str {
+    match symbol {
+        Symbol::Local(_) => "local",
+        Symbol::NonLocal(_) => "nonlocal",
+    }
+}
+
 /// An error that can arise during assembly.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("{kind}")]
 pub struct AssemblyError {
     span: Span,
     kind: AssemblyErrorKind,
@@ -105,68 +128,6 @@ impl AssemblyError {
         &self.kind
     }
 }
-
-impl fmt::Display for AssemblyError {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        match self.kind {
-            AssemblyErrorKind::NoEntryPoint => {
-                f.write_str("No entry point. Expected a `END` statement.")
-            }
-            AssemblyErrorKind::CodeAfterEnd => {
-                f.write_str("Code after `END` statement is invalid.")
-            }
-            AssemblyErrorKind::InvalidIndex { value } => {
-                f.write_fmt(format_args!("Index value {value} is invalid."))
-            }
-            AssemblyErrorKind::InvalidField { op, value } => {
-                f.write_fmt(format_args!(
-                    "Field value {value} is invalid for operation {op}."
-                ))
-            }
-            AssemblyErrorKind::UndefinedSymbol { symbol } => match symbol {
-                Symbol::Local(index) => f.write_fmt(format_args!(
-                    "Undefined local symbol {index}."
-                )),
-                Symbol::NonLocal(name) => f.write_fmt(format_args!(
-                    "Undefined nonlocal symbol {name}."
-                )),
-            },
-            AssemblyErrorKind::NumberOutOfRange { number } => f.write_fmt(
-                format_args!("Number out of range with value {number}"),
-            ),
-            AssemblyErrorKind::FieldOutOfRange { value } => f.write_fmt(
-                format_args!("Field out of range with value {value}"),
-            ),
-            AssemblyErrorKind::RedefinedNonLocalSymbol { name, .. } => {
-                f.write_fmt(format_args!("Redefined non-local symbol {name}."))
-            }
-            AssemblyErrorKind::MultipleDataAtAddress { address } => f
-                .write_fmt(format_args!(
-                    "Assembler tried to write multiple times to memory at {address}."
-                )),
-            AssemblyErrorKind::InvalidLocation { value } => {
-                f.write_fmt(format_args!(
-                    "Invalid location {value}."
-                ))
-            },
-            AssemblyErrorKind::InvalidEntryPoint { value } => {
-                f.write_fmt(format_args!(
-                    "Invalid entry point {value}."
-                ))
-            },
-            AssemblyErrorKind::LocationIsInvalidAddress {
-                location_counter,
-            } => {
-                f.write_fmt(format_args!("Location counter is an invalid address with value {location_counter}."))
-            },
-            AssemblyErrorKind::LocationCounterOverflow => {
-                f.write_fmt(format_args!("Location counter overflowed during assembly."))
-            },
-        }
-    }
-}
-
-impl Error for AssemblyError {}
 
 /// Information regarding a literal constant that needs to be updated after
 /// `END` is seen and then added to the debug info list. Used internally during
@@ -972,6 +933,7 @@ pub fn assemble(
 
 #[cfg(test)]
 mod tests {
+    use std::error::Error;
     use std::str::FromStr;
 
     use crate::char::Char;
@@ -1530,5 +1492,103 @@ mod tests {
                 value: LocationCounter::try_from(2000).unwrap()
             }]
         )
+    }
+
+    fn error_message_cases() -> Vec<(AssemblyErrorKind, &'static str)> {
+        use AssemblyErrorKind::*;
+
+        vec![
+            (NoEntryPoint, "No entry point. Expected a `END` statement."),
+            (CodeAfterEnd, "Code after `END` statement is invalid."),
+            (
+                InvalidIndex { value: make_word(-7) },
+                "Index value -7 is invalid.",
+            ),
+            (
+                InvalidIndex { value: Word::NEG_ZERO },
+                "Index value -0 is invalid.",
+            ),
+            (
+                InvalidField { op: Op::ADD, value: make_word(7) },
+                "Field value 7 is invalid for operation ADD.",
+            ),
+            (
+                UndefinedSymbol { symbol: make_local(3) },
+                "Undefined local symbol 3.",
+            ),
+            (
+                UndefinedSymbol { symbol: make_nonlocal("LOOP") },
+                "Undefined nonlocal symbol LOOP.",
+            ),
+            (
+                NumberOutOfRange { number: 9_999_999_999 },
+                "Number out of range with value 9999999999",
+            ),
+            (
+                FieldOutOfRange { value: make_word(46) },
+                "Field out of range with value 46",
+            ),
+            (
+                RedefinedNonLocalSymbol {
+                    definition: Span::new(0, 5),
+                    name: SymbolName::from_str("START").unwrap(),
+                },
+                "Redefined non-local symbol START.",
+            ),
+            (
+                MultipleDataAtAddress {
+                    address: MemoryAddress::try_from(500).unwrap(),
+                },
+                "Assembler tried to write multiple times to memory at 500.",
+            ),
+            (
+                InvalidLocation { value: make_word(-100_000) },
+                "Invalid location -100000.",
+            ),
+            (
+                InvalidEntryPoint { value: make_word(4001) },
+                "Invalid entry point 4001.",
+            ),
+            (
+                LocationIsInvalidAddress {
+                    location_counter: LocationCounter::try_from(4002).unwrap(),
+                },
+                "Location counter is an invalid address with value 4002.",
+            ),
+            (
+                LocationCounterOverflow,
+                "Location counter overflowed during assembly.",
+            ),
+        ]
+    }
+
+    #[test]
+    fn assembly_error_display() {
+        for (kind, message) in error_message_cases() {
+            let error = AssemblyError { span: Span::new(1, 2), kind };
+
+            assert_eq!(error.to_string(), message);
+        }
+    }
+
+    #[test]
+    fn assembly_error_has_no_source() {
+        // The kind's message is already the error's message. Exposing it as a
+        // source as well would make error chain reporters print it twice.
+        for (kind, _) in error_message_cases() {
+            let error = AssemblyError { span: Span::new(1, 2), kind };
+
+            assert!(Error::source(&error).is_none());
+        }
+    }
+
+    #[test]
+    fn assembly_error_kind_display() {
+        fn assert_error<E: Error>(_: &E) {}
+
+        for (kind, message) in error_message_cases() {
+            assert_error(&kind);
+            assert_eq!(kind.to_string(), message);
+        }
     }
 }
