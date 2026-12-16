@@ -9,7 +9,6 @@ description = "MIXAL formatting"
 keywords = ["assembly", "asm", "mix", "mixal"]
 categories = ["command-line-utilities", "development-tools"]
 homepage = "https://github.com/jhunterkohler/mix"
-authors = ["J. Hunter Kohler <jhunterkohler@gmail.com>"]
 
 [dependencies]
 clap = { version = "4.6.10", features = ["derive"] }

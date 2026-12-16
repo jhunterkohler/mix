@@ -9,7 +9,6 @@ description = "MIX architecture utilities"
 keywords = ["assembly", "asm", "mix", "mixal"]
 categories = ["parser-implementations", "compilers", "development-tools"]
 homepage = "https://github.com/jhunterkohler/mix"
-authors = ["J. Hunter Kohler <jhunterkohler@gmail.com>"]
 
 [lib]
 proc-macro = true
