@@ -330,7 +330,7 @@ impl Decode for OsString {
         cfg_select! {
             windows => {
                 use std::os::windows::ffi::OsStringExt;
-                Ok(OsString::from_wide(Vec::decode(r)?))
+                Ok(OsString::from_wide(&Vec::decode(r)?))
             }
             unix => {
                 use std::os::unix::ffi::OsStringExt;

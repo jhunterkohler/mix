@@ -454,8 +454,8 @@ mod tests {
 
     #[test]
     fn encode_round_trip_primes() {
-        let path =
-            PathBuf::from("src/asm/primes.mixal").canonicalize().unwrap();
+        // Not canonicalized, since miri's isolation forbids file system access.
+        let path = PathBuf::from("src/asm/primes.mixal");
         let src = include_str!("primes.mixal");
         let ast = Ast::from_str(src).unwrap();
         let program = assemble(&ast, src, Some(path)).unwrap();

@@ -10,7 +10,8 @@ members = [
 ]
 
 [workspace.lints.clippy]
-pedantic = "warn" # Or use "deny" to treat them as errors
+# Groups need a lower priority for the individual lints to override them.
+pedantic = { level = "warn", priority = -1 } # Or use "deny" to treat them as errors
 use_self = "warn"
 undocumented_unsafe_blocks = "warn"
 missing_transmute_annotations = "allow"

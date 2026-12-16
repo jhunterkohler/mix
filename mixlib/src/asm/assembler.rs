@@ -2106,6 +2106,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "too slow, at about 10,000 assemblies")]
     fn assemble_ok_mix_any_field_of_opcode() {
         // An explicit field is valid exactly when it is for the opcode, even
         // if it is then for another operation than the one written.
