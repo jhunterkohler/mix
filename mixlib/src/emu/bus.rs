@@ -53,40 +53,56 @@ impl DeviceOpList {
     }
 }
 
+/// Error returned when an operation uses a unit that has no device.
 #[derive(Debug, Error)]
 #[error("no device")]
 pub struct NoDeviceError;
 
+/// Error returned when a read from memory conflicts with an unfinished device
+/// operation.
 #[derive(Debug, Error)]
 #[error("read conflicts with device unit {}", .unit.to_usize())]
 pub struct ReadConflictError {
+    /// The unit performing the unfinished operation.
     pub unit: DeviceUnit,
 }
 
+/// Error returned when a write to memory conflicts with an unfinished device
+/// operation.
 #[derive(Debug, Error)]
 #[error("write conflicts with device unit {}", .unit.to_usize())]
 pub struct WriteConflictError {
+    /// The unit performing the unfinished operation.
     pub unit: DeviceUnit,
 }
 
+/// Error returned by [`Bus::start_input`].
 #[derive(Debug, Error)]
 #[error(transparent)]
 pub enum StartInputError {
+    /// The unit to input from has no device.
     NoDevice(#[from] NoDeviceError),
+    /// The memory to input to is in use by another unit.
     WriteConflict(#[from] WriteConflictError),
 }
 
+/// Error returned by [`Bus::start_output`].
 #[derive(Debug, Error)]
 #[error(transparent)]
 pub enum StartOutputError {
+    /// The unit to output to has no device.
     NoDevice(#[from] NoDeviceError),
+    /// The memory to output from is in use by another unit.
     ReadConflict(#[from] ReadConflictError),
 }
 
+/// Error returned by [`Bus::try_mem_move`].
 #[derive(Debug, Error)]
 #[error(transparent)]
 pub enum MemMoveError {
+    /// The source memory is in use by a device.
     ReadConflict(#[from] ReadConflictError),
+    /// The destination memory is in use by a device.
     WriteConflict(#[from] WriteConflictError),
 }
 

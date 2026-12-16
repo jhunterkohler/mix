@@ -5,6 +5,8 @@ use thiserror::Error;
 use crate::num::LocationCounter;
 use crate::num::{Short, Word};
 
+/// Error returned when converting a [`Reg`] to an [`IndexReg`] or [`WordReg`]
+/// that cannot represent it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 #[error("invalid register conversion")]
 pub struct TryFromRegError(());

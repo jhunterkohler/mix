@@ -319,10 +319,17 @@ impl<R: io::Read> WordRead for R {
     }
 }
 
+/// Error returned by [`CharWrite::write_chars`] when a byte to be written is
+/// not a valid MIX character.
+///
+/// It is returned contained by an [`io::Error`].
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[error("invalid output character '{byte}' at position '{pos}'")]
 pub struct InvalidOutputCharError {
+    /// The position of the invalid byte, counted in MIX bytes from the start
+    /// of the buffer being written.
     pub pos: usize,
+    /// The invalid byte.
     pub byte: Byte,
 }
 
@@ -370,10 +377,17 @@ pub trait CharRead {
     ) -> io::Result<()>;
 }
 
+/// Error returned by [`CharRead::read_chars`] when a character that was read
+/// has no MIX equivalent.
+///
+/// It is returned contained by an [`io::Error`].
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[error("invalid input character '{ch:?}' at position {pos}")]
 pub struct InvalidInputCharError {
+    /// The position of the invalid character, counted in UTF-8 bytes from
+    /// the start of the line being read.
     pub pos: usize,
+    /// The invalid character.
     pub ch: char,
 }
 

@@ -81,6 +81,9 @@ impl Decode for MemoryAddress {
     }
 }
 
+/// Error indicating that a range of memory is invalid.
+///
+/// No operation in this crate currently returns this error.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Error)]
 #[error("invalid memory range")]
 pub struct InvalidMemoryRangeError(());

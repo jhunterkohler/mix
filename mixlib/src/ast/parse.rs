@@ -10,45 +10,80 @@ use crate::char::Char;
 use crate::source::Span;
 use crate::symbol::{SymbolIndex, SymbolName};
 
+/// Enum storing the type of an error that can arise during parsing.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum ParseErrorKind {
+    /// An `ALF` string contained a character that has no MIX equivalent.
+    ///
+    /// Holds the span of the first such character.
     #[error("invalid string, bad character")]
     InvalidAlfStringBadChar(Span),
+    /// An `ALF` string was too long to fit in the five bytes of a word.
     #[error("invalid string, too long")]
     InvalidAlfStringTooLong,
+    /// A number was longer than 10 digits.
     #[error("invalid number, too long")]
     InvalidNumberTooLong,
+    /// A number contained an alphanumeric character other than the digits
+    /// `0` through `9`.
+    ///
+    /// Holds the span of the first such character.
     #[error("invalid number, bad character")]
     InvalidNumberBadChar(Span),
+    /// The W-value of a literal constant was 10 or more characters long.
     #[error("invalid constant, too long")]
     InvalidLiteralConstantTooLong,
+    /// The operation was missing, or was not the mnemonic of a MIX operation
+    /// or pseudo-operation.
     #[error("invalid operator")]
     InvalidOp,
+    /// A symbol consisted only of digits.
     #[error("invalid symbol, no letters")]
     InvalidSymbolNoAlpha,
+    /// A symbol was longer than 10 characters.
     #[error("invalid symbol, too long")]
     InvalidSymbolTooLong,
+    /// A symbol contained an alphanumeric character other than `A` through
+    /// `Z` and `0` through `9`.
+    ///
+    /// Holds the span of the first such character.
     #[error("invalid symbol, bad character")]
     InvalidSymbolBadChar(Span),
+    /// A local symbol was used where its form is not allowed.
+    ///
+    /// For a digit `d`, `dH` may only be used as a location, `dB` may only be
+    /// used in expressions, and `dF` may only be used as an entire A-part.
     #[error("invalid local symbol usage")]
     InvalidLocalSymbol,
+    /// An `ALF` string had no closing `"` before the end of its line.
     #[error("unclosed alf string, expected '\"'")]
     UnclosedAlfString,
+    /// The W-value of a literal constant was not followed by a closing `=`.
     #[error("unclosed constant, expected '='")]
     UnclosedLiteralConstant,
+    /// The expression of an F-part was not followed by a closing `)`.
     #[error("unclosed F-part, expected ')'")]
     UnclosedFPart,
+    /// A character was found that cannot begin the expected syntax element,
+    /// or that follows the end of a separately parsed [`AtomicExpr`],
+    /// [`Expr`], or [`WValue`].
     #[error("unexpected characters")]
     UnexpectedChar,
+    /// The source ended where more input was expected.
     #[error("unexpected EOF")]
     UnexpectedEOF,
+    /// A line feed was found where more input was expected.
     #[error("unexpected new line")]
     UnexpectedNewLine,
+    /// The source was too long to be supported.
+    ///
+    /// The parser does not currently return this error.
     #[error("unsupported source length")]
     SourceTooLong,
 }
 
+/// An error that can arise during parsing.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[error("{kind}")]
 pub struct ParseError {
@@ -57,10 +92,12 @@ pub struct ParseError {
 }
 
 impl ParseError {
+    /// Returns the span of source code that caused the error.
     pub fn span(&self) -> Span {
         self.span
     }
 
+    /// Returns the kind of error that occurred.
     pub fn kind(&self) -> &ParseErrorKind {
         &self.kind
     }

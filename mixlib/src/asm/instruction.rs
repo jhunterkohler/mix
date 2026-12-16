@@ -8,22 +8,37 @@ use crate::asm::OpCode;
 use crate::dev::DeviceUnit;
 use crate::num::{Byte, FieldSpec, Short, Sign, Word};
 
+/// Error returned by [`Op::from_str`] when a string is not the mnemonic of a
+/// MIX operation.
+///
+/// The mnemonics of pseudo-operations, like `EQU`, are not MIX operations and
+/// also give this error.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Error)]
 #[error("invalid operation")]
 pub struct InvalidOpError(());
 
+/// Error returned by [`InstructionIndex::try_from`] when a byte is not a valid
+/// index specification (i.e., greater than 6).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Error)]
 #[error("invalid instruction index")]
 pub struct InvalidInstructionIndexError(());
 
+/// Enum storing the type of an error that can arise when decoding an
+/// [`Instruction`] from a [`Word`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Error)]
 pub enum InvalidInstructionErrorKind {
+    /// The index byte (3:3) of the word was greater than 6. This takes
+    /// precedence over [`InvalidField`](Self::InvalidField) if both apply.
     #[error("invalid instruction: invalid index")]
     InvalidIndex,
+    /// The field byte (4:4) of the word was invalid for the operation code
+    /// in byte (5:5).
     #[error("invalid instruction: invalid field")]
     InvalidField,
 }
 
+/// Error returned by [`Instruction::try_from`] when a [`Word`] does not
+/// represent a valid instruction.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Error)]
 #[error("{kind}")]
 pub struct InvalidInstructionError {
@@ -31,6 +46,7 @@ pub struct InvalidInstructionError {
 }
 
 impl InvalidInstructionError {
+    /// Returns the kind of error that occurred.
     pub fn kind(&self) -> InvalidInstructionErrorKind {
         self.kind
     }

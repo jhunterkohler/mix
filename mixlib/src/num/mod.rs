@@ -1675,6 +1675,11 @@ const FIELD_SPEC_MASKS: [Option<FieldSpecMasks>; 64] = {
     masks
 };
 
+/// Error returned by [`FieldSpec::try_from`] when a byte is not a valid field
+/// specification.
+///
+/// Valid field specifications are bytes F &equals; 8L &plus; R where
+/// 0 &le; L &le; R &le; 5.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Error)]
 #[error("invalid field specification")]
 pub struct InvalidFieldSpecError(());

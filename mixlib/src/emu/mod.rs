@@ -24,44 +24,85 @@ pub use breakpoints::*;
 pub use machine::*;
 pub use register::*;
 
+/// Enum storing the type of an error that can arise during emulation.
+///
+/// Where a variant describes memory as in use, it is by a device operation
+/// that has not finished.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Error)]
 pub enum EmulatorErrorKind {
+    /// The word at the current location was not a valid instruction.
+    ///
+    /// Holds the error from decoding the word.
     #[error(transparent)]
     InvalidInstruction(#[from] InvalidInstructionError),
+    /// The sum of an instruction's address and index register did not fit
+    /// in a [`Short`].
     #[error("address overflowed during indexing")]
     IndexingOverflow,
+    /// An `LDi` or `LDiN` instruction loaded a value that did not fit in an
+    /// index register.
     #[error("value loaded into index register is out of range")]
     LoadIndexOverflow,
+    /// An `INCi` or `DECi` instruction gave a result that did not fit in an
+    /// index register.
     #[error("index register overflowed")]
     IncIndexOverflow,
+    /// The indexed address of a shift instruction, which is the amount to
+    /// shift by, was less than zero.
     #[error("shift amount is negative")]
     NegativeShift,
+    /// The current location was not a valid memory address when the next
+    /// instruction was to be fetched.
     #[error("instruction location is out of bounds")]
     LocationOutOfBounds,
+    /// An instruction tried to read its operand from an invalid memory
+    /// address.
+    ///
+    /// Holds the invalid address, after indexing.
     #[error("cannot load from invalid memory address {0}")]
     LoadMemoryOutOfBounds(Short),
+    /// An instruction tried to store to an invalid memory address.
+    ///
+    /// Holds the invalid address, after indexing.
     #[error("cannot store to invalid memory address {0}")]
     StoreMemoryOutOfBounds(Short),
+    /// A read, either of an instruction or of data, was from memory in use
+    /// by a device.
+    ///
+    /// Holds the unit using the memory, and the address being read.
     #[error(
         "cannot load from memory address {1}: \
          in use by device unit {unit}",
         unit = .0.to_usize()
     )]
     LoadMemoryConflict(DeviceUnit, MemoryAddress),
+    /// A store was to memory in use by a device.
+    ///
+    /// Holds the unit using the memory, and the address being stored to.
     #[error(
         "cannot store to memory address {1}: \
          in use by device unit {unit}",
         unit = .0.to_usize()
     )]
     StoreMemoryConflict(DeviceUnit, MemoryAddress),
+    /// An `OUT` instruction named a device that does not support output.
+    ///
+    /// The emulator does not currently return this error.
     #[error("device does not support output")]
     DeviceOutputUnsupported,
+    /// The block of an `OUT` instruction was not entirely within memory.
+    ///
+    /// Holds the unit to output to, and the starting address of the block.
     #[error(
         "cannot output to device unit {unit}: \
          block at address {1} is out of bounds",
         unit = .0.to_usize()
     )]
     DeviceOutputOutOfBounds(DeviceUnit, Short),
+    /// The block of an `OUT` instruction was in use by another device.
+    ///
+    /// Holds the unit using the memory, which is not the unit named by the
+    /// instruction, and the range of the instruction's block.
     #[error(
         "cannot output from memory addresses {start} to {last}: \
          in use by device unit {unit}",
@@ -70,14 +111,24 @@ pub enum EmulatorErrorKind {
         last = .1.last
     )]
     DeviceOutputConflict(DeviceUnit, MemoryRange),
+    /// An `IN` instruction named a device that does not support input.
+    ///
+    /// The emulator does not currently return this error.
     #[error("device does not support input")]
     DeviceInputUnsupported,
+    /// The block of an `IN` instruction was not entirely within memory.
+    ///
+    /// Holds the unit to input from, and the starting address of the block.
     #[error(
         "cannot input from device unit {unit}: \
          block at address {1} is out of bounds",
         unit = .0.to_usize()
     )]
     DeviceInputOutOfBounds(DeviceUnit, Short),
+    /// The block of an `IN` instruction was in use by another device.
+    ///
+    /// Holds the unit using the memory, which is not the unit named by the
+    /// instruction, and the range of the instruction's block.
     #[error(
         "cannot input to memory addresses {start} to {last}: \
          in use by device unit {unit}",
@@ -86,16 +137,26 @@ pub enum EmulatorErrorKind {
         last = .1.last
     )]
     DeviceInputConflict(DeviceUnit, MemoryRange),
+    /// The source of a `MOVE` instruction was not a valid memory range.
+    ///
+    /// Holds the starting address of the source, and the number of words.
     #[error(
         "cannot move from address {0} with length {1}: \
          source is out of bounds"
     )]
     MoveSrcOutOfBounds(Short, Byte),
+    /// The destination of a `MOVE` instruction was not a valid memory range.
+    ///
+    /// Holds the starting address of the destination, taken from `rI1`, and
+    /// the number of words.
     #[error(
         "cannot move to address {0} with length {1}: \
          destination is out of bounds"
     )]
     MoveDestOutOfBounds(Short, Byte),
+    /// The source of a `MOVE` instruction was in use by a device.
+    ///
+    /// Holds the unit using the memory, and the whole source range.
     #[error(
         "cannot move from memory addresses {start} to {last}: \
          in use by device unit {unit}",
@@ -104,6 +165,9 @@ pub enum EmulatorErrorKind {
         last = .1.last
     )]
     MoveSrcConflict(DeviceUnit, MemoryRange),
+    /// The destination of a `MOVE` instruction was in use by a device.
+    ///
+    /// Holds the unit using the memory, and the whole destination range.
     #[error(
         "cannot move to memory addresses {start} to {last}: \
          in use by device unit {unit}",
@@ -112,10 +176,17 @@ pub enum EmulatorErrorKind {
         last = .1.last
     )]
     MoveDestConflict(DeviceUnit, MemoryRange),
+    /// An `IN`, `OUT`, `IOC`, `JBUS`, or `JRED` instruction named a unit that
+    /// has no device.
+    ///
+    /// Holds the unit named by the instruction.
     #[error("no device at unit {unit}", unit = .0.to_usize())]
     NoDevice(DeviceUnit),
 }
 
+/// An error that can arise during emulation.
+///
+/// This is returned by [`Emulator::step`] and [`Emulator::run`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Error)]
 #[error("{kind}")]
 pub struct EmulatorError {
@@ -123,10 +194,12 @@ pub struct EmulatorError {
 }
 
 impl EmulatorError {
+    /// Returns the kind of error that occurred.
     pub fn kind(&self) -> &EmulatorErrorKind {
         &self.kind
     }
 
+    /// Consumes the error, returning the kind of error that occurred.
     pub fn into_kind(self) -> EmulatorErrorKind {
         self.kind
     }

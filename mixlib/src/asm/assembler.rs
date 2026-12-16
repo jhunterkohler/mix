@@ -120,10 +120,12 @@ pub struct AssemblyError {
 }
 
 impl AssemblyError {
+    /// Returns the span of source code that caused the error.
     pub fn span(&self) -> Span {
         self.span
     }
 
+    /// Returns the kind of error that occurred.
     pub fn kind(&self) -> &AssemblyErrorKind {
         &self.kind
     }
