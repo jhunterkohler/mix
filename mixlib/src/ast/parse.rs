@@ -66,8 +66,9 @@ pub enum ParseErrorKind {
     #[error("unclosed F-part, expected ')'")]
     UnclosedFPart,
     /// A character was found that cannot begin the expected syntax element,
-    /// or that follows the end of a separately parsed [`AtomicExpr`],
-    /// [`Expr`], or [`WValue`].
+    /// that directly follows an operand without separating whitespace, or
+    /// that follows the end of a separately parsed [`AtomicExpr`], [`Expr`],
+    /// or [`WValue`].
     #[error("unexpected characters")]
     UnexpectedChar,
     /// The source ended where more input was expected.
@@ -775,7 +776,6 @@ impl<'a> Parser<'a> {
                     }
                 };
 
-                self.symbols.insert(symbol);
                 Some(Loc { span, symbol })
             }
             None => return Ok(None),
@@ -789,10 +789,29 @@ impl<'a> Parser<'a> {
             return Ok(None);
         }
 
-        let op_address = self.parse_op_address()?;
+        let op_address = self.parse_op_address();
+
+        // The symbol is only defined for the lines after this one, so it is
+        // a future reference in its own operand. It is still defined if the
+        // rest of the line is invalid.
+        if let Some(loc) = &loc {
+            self.symbols.insert(loc.symbol);
+        }
+
+        let op_address = op_address?;
+        self.expect_field_end()?;
         let end = self.skip_to_next_line();
 
         Ok(Some(Line { span: Span::new(start, end), loc, op_address }))
+    }
+
+    /// Return error unless at the end of a field. A field ends at whitespace
+    /// or at the end of input, and only a comment may follow the last one.
+    fn expect_field_end(&self) -> Result<(), ParseError> {
+        match self.peek() {
+            Some(c) if !c.is_whitespace() => Err(self.unexpected_char_err(c)),
+            _ => Ok(()),
+        }
     }
 
     fn parse(&mut self) -> (Ast, Vec<ParseError>) {
@@ -2030,6 +2049,73 @@ mod tests {
                 "{src}"
             );
         }
+    }
+
+    #[test]
+    fn parser_parse_line_err_trailing_chars() {
+        for (src, span) in [
+            (" LDA #5", Span::from(5..6)),
+            (" LDA 100)junk", Span::from(8..9)),
+            (" LDA 0,1)", Span::from(8..9)),
+            (" LDA 0(5)x", Span::from(9..10)),
+            (" LDA 0(5),1", Span::from(9..10)),
+            (" LDA 0,1,2", Span::from(8..9)),
+            (" LDA =1=x", Span::from(8..9)),
+            (" LDA L=", Span::from(6..7)),
+            (" JMP *)", Span::from(6..7)),
+            (" LDA ∫", Span::from(5..8)),
+            (" CON 1=", Span::from(6..7)),
+            (" CON 1(5)x", Span::from(9..10)),
+            (" ORIG 100;", Span::from(9..10)),
+            ("L EQU 1.5", Span::from(7..8)),
+            (" END 0!", Span::from(6..7)),
+            (" ALF \"ABCDE\"x", Span::from(12..13)),
+            (" ALF \"AB\"CD\"", Span::from(9..10)),
+        ] {
+            assert_eq!(
+                Parser::new(src).parse_line(),
+                Err(ParseError { span, kind: ParseErrorKind::UnexpectedChar }),
+                "{src}"
+            );
+        }
+    }
+
+    #[test]
+    fn parser_parse_line_ok_operand_endings() {
+        for src in [
+            " HLT",
+            " HLT\n",
+            " HLT\r\n",
+            " HLT  ",
+            " LDA 100",
+            " LDA 100\n",
+            " LDA 100\r\n",
+            " LDA 100 #comment) here",
+            " LDA 100\tcomment",
+            " LDA =1= comment",
+            " NOP (3) comment",
+            " ALF \"A B\" comment",
+            " END 0",
+        ] {
+            assert!(Parser::new(src).parse_line().is_ok(), "{src}");
+        }
+    }
+
+    #[test]
+    fn parser_parse_ast_err_trailing_chars_continues() {
+        let mut parser = Parser::new(" LDA #5\n CON 1=\n END 0\n");
+        let (ast, errors) = parser.parse();
+
+        assert_eq!(ast.lines.len(), 1);
+        assert_eq!(errors.len(), 2);
+    }
+
+    #[test]
+    fn parser_parse_line_ok_self_future_ref() {
+        let line = Parser::new("L JMP L").parse_line().unwrap().unwrap();
+        let mix = line.op_address.kind.as_mix().unwrap();
+
+        assert_eq!(mix.a_part.kind, APartKind::FutureRef(nonlocal_sym("L")));
     }
 
     fn error_message_cases() -> [(ParseErrorKind, &'static str); 17] {

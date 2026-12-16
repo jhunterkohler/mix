@@ -568,10 +568,7 @@ impl<'a> Assembler<'a> {
                     let pos = data_info.pos;
                     let insert = FutureRefInsert { reference, pos };
 
-                    self.future_ref_inserts
-                        .entry(*symbol)
-                        .or_default()
-                        .push(insert);
+                    self.add_future_ref(*symbol, insert);
                 }
                 APartKind::LiteralConstant(_) => {
                     let definition = moa.a_part().span();
@@ -694,6 +691,24 @@ impl<'a> Assembler<'a> {
             &mut self.sections[pos.section_index].data[pos.section_offset];
 
         *target = target.with_address(value);
+    }
+
+    /// Record a future reference, or resolve it if it is to the location of
+    /// its own line. Must occur after that location is defined.
+    fn add_future_ref(&mut self, symbol: Symbol, insert: FutureRefInsert) {
+        // A nonlocal future reference has no definition on an earlier line,
+        // so any definition is from its own line. A local `dF` always refers
+        // to a later line.
+        if let Symbol::NonLocal(_) = symbol
+            && let Some(info) = self.active_symbols.get_mut(&symbol)
+        {
+            info.references.push(insert.reference);
+
+            let value = info.value;
+            self.fixup_insert(insert.pos, value);
+        } else {
+            self.future_ref_inserts.entry(symbol).or_default().push(insert);
+        }
     }
 
     fn insert_future_refs(&mut self, line: &Line) -> Result<(), ()> {
@@ -1951,6 +1966,176 @@ mod tests {
             let program = assemble(&ast, &src, None).unwrap();
 
             assert_eq!(program.sections[0].data, [make_word(value)], "{src}");
+        }
+    }
+
+    #[test]
+    fn assemble_ok_mix_self_future_ref() {
+        for (src, references, index, field) in [
+            ("L JMP L", vec![Span::from(16..17)], 0, 0),
+            ("L LDA L,2(1:3)", vec![Span::from(16..17)], 2, 11),
+            (
+                " ORIG 99\n JMP L\n ORIG 100\nL JMP L",
+                vec![Span::from(24..25), Span::from(42..43)],
+                0,
+                0,
+            ),
+        ] {
+            let src = format!(" ORIG 100\n{src}\n END 0");
+            let ast = Ast::from_str(&src).unwrap();
+            let program = assemble(&ast, &src, None).unwrap();
+            let words: Vec<_> = program
+                .sections
+                .iter()
+                .flat_map(|section| &section.data)
+                .map(|&word| Instruction::try_from(word).unwrap())
+                .collect();
+            let last = words.last().unwrap();
+            let symbols = &program.debug_info.symbols;
+
+            // There is no word inserted for an undefined future reference.
+            assert_eq!(words.len(), references.len(), "{src}");
+
+            for inst in &words {
+                assert_eq!(inst.address().to_i16(), 100, "{src}");
+            }
+
+            assert_eq!(Byte::from(last.index()).to_u8(), index, "{src}");
+            assert_eq!(last.field().to_u8(), field, "{src}");
+            assert_eq!(symbols.len(), 1, "{src}");
+            assert!(symbols[0].definition.is_some(), "{src}");
+            assert_eq!(symbols[0].value, make_word(100), "{src}");
+            assert_eq!(symbols[0].references, references, "{src}");
+        }
+    }
+
+    #[test]
+    fn assemble_ok_mix_self_future_ref_end_loc() {
+        // The self-reference inserts no word before the `END` location.
+        let src = "L JMP L\nE END 0";
+        let ast = Ast::from_str(src).unwrap();
+        let program = assemble(&ast, src, None).unwrap();
+        let symbols = &program.debug_info.symbols;
+        let end =
+            symbols.iter().find(|s| s.symbol == make_nonlocal("E")).unwrap();
+
+        assert_eq!(end.value, make_word(1));
+    }
+
+    #[test]
+    fn assemble_err_self_back_ref() {
+        // Only a future reference can be to the symbol of its own line.
+        for src in [
+            "L JMP L+1",
+            "L JMP +L",
+            "L JMP -L",
+            "L JMP *+L",
+            "L LDA 0,L",
+            "L LDA 0(L)",
+            "L LDA =L=",
+            "L CON L",
+            "L CON 1(L)",
+            "L EQU L",
+            "L ORIG L",
+        ] {
+            let src = format!("{src}\n END 0");
+
+            assert_eq!(
+                assemble_error_kinds(&src),
+                [AssemblyErrorKind::UndefinedSymbol {
+                    symbol: make_nonlocal("L")
+                }],
+                "{src}"
+            );
+        }
+
+        assert_eq!(
+            assemble_error_kinds("L END L"),
+            [AssemblyErrorKind::UndefinedSymbol {
+                symbol: make_nonlocal("L")
+            }]
+        );
+    }
+
+    #[test]
+    fn assemble_err_redefined_symbol_self_ref() {
+        // The operand refers back to the first definition.
+        let kinds = assemble_error_kinds("L CON 0\nL JMP L\n END 0");
+
+        assert!(matches!(
+            kinds[..],
+            [AssemblyErrorKind::RedefinedNonLocalSymbol { .. }]
+        ));
+    }
+
+    #[test]
+    fn assemble_ok_mix_local_never_self_ref() {
+        // `dF` and `dB` refer to strictly following and preceding lines.
+        for (src, offset, address) in [
+            ("1H JMP 1F\n1H NOP", 0, 1),
+            ("1H NOP\n1H JMP 1B", 1, 0),
+            ("1H NOP\n NOP\n1H JMP 1F\n1H NOP", 2, 3),
+        ] {
+            let src = format!("{src}\n END 0");
+            let ast = Ast::from_str(&src).unwrap();
+            let program = assemble(&ast, &src, None).unwrap();
+            let word = program.sections[0].data[offset];
+            let inst = Instruction::try_from(word).unwrap();
+
+            assert_eq!(inst.address().to_i16(), address, "{src}");
+        }
+
+        assert_eq!(
+            assemble_error_kinds("1H JMP 1B\n END 0"),
+            [AssemblyErrorKind::UndefinedSymbol { symbol: make_local(1) }]
+        );
+    }
+
+    #[test]
+    fn assemble_ok_mix_field_selects_op() {
+        for (src, op) in [
+            (" JMP 0(3)", Op::JNOV),
+            (" ADD 0(6)", Op::FADD),
+            (" FADD 0(1:3)", Op::ADD),
+            (" HLT 0(1)", Op::CHAR),
+            (" SLA 1(5)", Op::SRC),
+            (" INC1 0(2)", Op::ENT1),
+        ] {
+            assert_eq!(assemble_instruction(src).op(), op, "{src}");
+        }
+    }
+
+    #[test]
+    fn assemble_ok_mix_any_field_of_opcode() {
+        // An explicit field is valid exactly when it is for the opcode, even
+        // if it is then for another operation than the one written.
+        for op in Op::iter() {
+            for field in 0..64u8 {
+                let src = format!(" {op} 0({field})\n END 0");
+                let ast = Ast::from_str(&src).unwrap();
+                let opcode = op.opcode().to_byte();
+                let field = Byte::try_from(field).unwrap();
+                let word = Word::from_sign_bytes(
+                    Sign::Plus,
+                    [Byte::MIN, Byte::MIN, Byte::MIN, field, opcode],
+                );
+
+                match Instruction::try_from(word) {
+                    Ok(inst) => {
+                        let program = assemble(&ast, &src, None).unwrap();
+                        let data = program.sections[0].data[0];
+
+                        assert_eq!(
+                            Instruction::try_from(data),
+                            Ok(inst),
+                            "{src}"
+                        );
+                    }
+                    Err(_) => {
+                        assert!(assemble(&ast, &src, None).is_err(), "{src}");
+                    }
+                }
+            }
         }
     }
 

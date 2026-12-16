@@ -348,6 +348,15 @@ impl<'a> Factory<'a> {
     }
 
     fn on_future_ref(&mut self, span: Span, symbol: Symbol) {
+        // A nonlocal future reference can be to the location of its own line,
+        // which is already active. A local one is always to a later line.
+        if let Symbol::NonLocal(_) = symbol
+            && let Some(entry) = self.active_symbols.get_mut(&symbol)
+        {
+            entry.references.push(span);
+            return;
+        }
+
         match self.future_refs.entry(symbol) {
             Entry::Occupied(mut occupied) => {
                 occupied.get_mut().push(span);
@@ -414,5 +423,40 @@ fn name_undefined_symbol(symbol: Symbol) -> String {
     match symbol {
         Symbol::Local(index) => format!("Local {index} (Undefined)"),
         Symbol::NonLocal(name) => format!("{name} (Undefined)"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn symbol_db(text: &str) -> SymbolDb {
+        let uri: lsp::Uri = "file:///test.mixal".parse().unwrap();
+        let offsets = DocumentOffsets::new(text);
+        let parse = DocumentParse::new(text);
+        let assemble = DocumentAssemble::new(&uri, text, &parse);
+
+        SymbolDb::new(&offsets, &parse, &assemble)
+    }
+
+    #[test]
+    fn symbol_db_self_future_ref() {
+        let db = symbol_db("L JMP L\n END 0\n");
+        let entry = db.symbol_entry_at(6).unwrap();
+
+        assert_eq!(db.symbol_entries().count(), 1);
+        assert_eq!(entry.name(), "L");
+        assert_eq!(entry.definitions().count(), 1);
+        assert_eq!(entry.references().count(), 2);
+        assert!(!db.reference_at(6).unwrap().is_definition());
+    }
+
+    #[test]
+    fn symbol_db_local_never_self_ref() {
+        let db = symbol_db("1H JMP 1F\n1H NOP\n END 0\n");
+        let entry = db.symbol_entry_at(7).unwrap();
+        let definition = entry.definitions().next().unwrap();
+
+        assert_eq!(definition.selection_range().start.line, 1);
     }
 }
