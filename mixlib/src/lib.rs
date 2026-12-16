@@ -43,11 +43,11 @@ pub mod __private {
 ///
 /// Non-example:
 ///
-/// ```compile_error
+/// ```compile_fail
 /// use mixlib::{byte, num::Byte};
 ///
 /// // error: literal value '10000' out of range of MIX byte (0..=63)
-/// const BYTE: Byte = byte!(10000);
+/// const _: Byte = byte!(10000);
 /// ```
 ///
 /// [`Byte`]: num::Byte
@@ -89,11 +89,11 @@ macro_rules! byte {
 ///
 /// Non-example:
 ///
-/// ```compile_error
-/// use mixlib::{Short, num::Short};
+/// ```compile_fail
+/// use mixlib::{short, num::Short};
 ///
-/// // error: literal value '10000' out of range of MIX Short (-4095..=4095)
-/// const Short: Short = Short!(10000);
+/// // error: literal value '10000' out of range of MIX short (-4095..=4095)
+/// const _: Short = short!(10000);
 /// ```
 ///
 /// [`Short`]: num::Short
@@ -135,11 +135,11 @@ macro_rules! short {
 ///
 /// Non-example:
 ///
-/// ```compile_error
+/// ```compile_fail
 /// use mixlib::{word, num::Word};
 ///
 /// // error: literal value '10000000000' out of range of MIX word (-1073741823..=1073741823)
-/// const WORD: Word = word!(10000000000);
+/// const _: Word = word!(10000000000);
 /// ```
 ///
 /// [`Word`]: num::Word
