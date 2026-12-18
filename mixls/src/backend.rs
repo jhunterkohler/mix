@@ -64,6 +64,18 @@ impl Backend {
         }
     }
 
+    /// Changes the settings after startup, asking the client to refresh inlay hints if they may
+    /// now differ.
+    async fn update_settings(&self, new: Settings) {
+        let changed = self.settings() != new;
+
+        self.set_settings(new);
+
+        if changed && self.features().inlay_hint_refresh {
+            let _ = self.client.inlay_hint_refresh().await;
+        }
+    }
+
     /// Asks the client for the current configuration, if it supports being asked.
     async fn pull_settings(&self) {
         if !self.features().pull_configuration {
@@ -76,7 +88,7 @@ impl Backend {
         match self.client.configuration(vec![item]).await {
             Ok(values) => {
                 if let Some(value) = values.first() {
-                    self.set_settings(Settings::from_value(value));
+                    self.update_settings(Settings::from_value(value)).await;
                 }
             }
             Err(error) => self.log(LogEvent::ConfigurationRequestFailed { error }).await,
@@ -120,6 +132,12 @@ impl LanguageServer for Backend {
                 })),
                 folding_range_provider: Some(lsp::FoldingRangeProviderCapability::Simple(true)),
                 selection_range_provider: Some(lsp::SelectionRangeProviderCapability::Simple(true)),
+                signature_help_provider: Some(lsp::SignatureHelpOptions {
+                    trigger_characters: Some(vec![" ".into(), ",".into(), "(".into()]),
+                    retrigger_characters: Some(vec![")".into()]),
+                    work_done_progress_options: lsp::WorkDoneProgressOptions::default(),
+                }),
+                inlay_hint_provider: Some(lsp::OneOf::Left(true)),
                 hover_provider: Some(lsp::HoverProviderCapability::Simple(true)),
                 completion_provider: Some(lsp::CompletionOptions { ..Default::default() }),
                 ..Default::default()
@@ -160,7 +178,7 @@ impl LanguageServer for Backend {
         if settings.is_null() || settings.as_object().is_some_and(serde_json::Map::is_empty) {
             self.pull_settings().await;
         } else {
-            self.set_settings(Settings::from_value(settings));
+            self.update_settings(Settings::from_value(settings)).await;
         }
     }
 
@@ -395,6 +413,37 @@ impl LanguageServer for Backend {
             Ok(Some(document.get_selection_ranges(&params.positions).await))
         } else {
             self.log(LogEvent::SelectionRangeUnopened { uri }).await;
+            Ok(None)
+        }
+    }
+
+    async fn signature_help(
+        &self,
+        params: lsp::SignatureHelpParams,
+    ) -> Result<Option<lsp::SignatureHelp>> {
+        let lsp::TextDocumentPositionParams { text_document, position } =
+            params.text_document_position_params;
+        let lsp::TextDocumentIdentifier { uri } = text_document;
+
+        if let Some(document) = self.documents.get(&uri) {
+            Ok(document.get_signature_help(position).await)
+        } else {
+            self.log(LogEvent::SignatureHelpUnopened { uri }).await;
+            Ok(None)
+        }
+    }
+
+    async fn inlay_hint(
+        &self,
+        params: lsp::InlayHintParams,
+    ) -> Result<Option<Vec<lsp::InlayHint>>> {
+        let lsp::TextDocumentIdentifier { uri } = params.text_document;
+        let settings = self.settings().inlay_hints;
+
+        if let Some(document) = self.documents.get(&uri) {
+            Ok(Some(document.get_inlay_hints(params.range, &settings).await))
+        } else {
+            self.log(LogEvent::InlayHintUnopened { uri }).await;
             Ok(None)
         }
     }

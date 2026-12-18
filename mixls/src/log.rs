@@ -17,6 +17,8 @@ pub enum LogEvent {
     DidCloseUnopened { uri: lsp::Uri },
     PrepareRenameUnopened { uri: lsp::Uri },
     RenameUnopened { uri: lsp::Uri },
+    SignatureHelpUnopened { uri: lsp::Uri },
+    InlayHintUnopened { uri: lsp::Uri },
     FoldingRangeUnopened { uri: lsp::Uri },
     SelectionRangeUnopened { uri: lsp::Uri },
     HoverUnopened { uri: lsp::Uri },
@@ -107,6 +109,14 @@ impl fmt::Display for LogEvent {
             )),
             SelectionRangeUnopened { uri } => f.write_fmt(format_args!(
                 "textDocument/selectionRange received on {} but it is not open.",
+                uri.as_str()
+            )),
+            SignatureHelpUnopened { uri } => f.write_fmt(format_args!(
+                "textDocument/signatureHelp received on {} but it is not open.",
+                uri.as_str()
+            )),
+            InlayHintUnopened { uri } => f.write_fmt(format_args!(
+                "textDocument/inlayHint received on {} but it is not open.",
                 uri.as_str()
             )),
             HoverUnopened { uri } => f.write_fmt(format_args!(

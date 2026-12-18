@@ -4,6 +4,9 @@ use mixlib::source::Span;
 use rangemap::RangeInclusiveMap;
 use tower_lsp_server::ls_types as lsp;
 
+use crate::document::assembled::{
+    AssembledLine, AssembledLines, format_field, format_instruction, format_word,
+};
 use crate::document::{assemble::DocumentAssemble, offsets::DocumentOffsets, parse::DocumentParse};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -51,6 +54,9 @@ struct Factory<'a> {
     assemble: &'a DocumentAssemble,
     hovers: Vec<DocumentHoverEntry>,
     hovers_lookup: RangeInclusiveMap<usize, usize>,
+    assembled: AssembledLines,
+    /// What the line being visited assembled to, if the program assembled.
+    current: Option<AssembledLine>,
 }
 
 impl<'a> Factory<'a> {
@@ -65,6 +71,11 @@ impl<'a> Factory<'a> {
             assemble,
             hovers: Vec::default(),
             hovers_lookup: RangeInclusiveMap::default(),
+            assembled: assemble
+                .kind()
+                .ok()
+                .map_or_else(AssembledLines::default, AssembledLines::new),
+            current: None,
         }
     }
 
@@ -94,7 +105,7 @@ impl<'a> Factory<'a> {
     fn add_op_hover(&mut self, opaddr: &ast::OpAddress, op: asm::Op) {
         let end = opaddr.span().start + op.as_str().len();
         let span = opaddr.span().with_end(end);
-        let contents = format!(
+        let mut contents = format!(
             "{}\n---\nCode = `{}`, Field = `{}`, Time = `{}u`\n",
             op.docs(),
             op.opcode().to_byte(),
@@ -102,14 +113,16 @@ impl<'a> Factory<'a> {
             op.execution_time(),
         );
 
+        contents.push_str(&self.assembled_section());
         self.add_hover(span, contents);
     }
 
     fn add_psuedo_op_hover(&mut self, opaddr: &ast::OpAddress, psuedo_op: asm::PseudoOp) {
         let end = opaddr.span().start + psuedo_op.as_str().len();
         let span = opaddr.span().with_end(end);
-        let contents = psuedo_op.docs().to_string();
+        let mut contents = psuedo_op.docs().to_string();
 
+        contents.push_str(&self.assembled_section());
         self.add_hover(span, contents);
     }
 
@@ -122,7 +135,18 @@ impl<'a> Factory<'a> {
             })
         {
             let value = info.value();
-            self.add_hover(span, format!("Symbol: value = {value}"));
+            let mut contents = format!("Symbol `{}`: value = {value}", info.symbol());
+
+            if let Some(definition) = info.definition() {
+                let line = self.offsets.offset_to_lineno(definition.start).unwrap_or(0) + 1;
+
+                contents.push_str(&format!("\n\nDefined on line {line}."));
+            }
+
+            let count = info.references().len();
+
+            contents.push_str(&format!(" Used {count} time{}.", if count == 1 { "" } else { "s" }));
+            self.add_hover(span, contents);
         }
     }
 
@@ -177,7 +201,21 @@ impl<'a> Factory<'a> {
         }
     }
 
+    /// A description of what the current line assembled to, to follow the operation's docs.
+    fn assembled_section(&self) -> String {
+        let Some(line) = self.current else { return String::new() };
+        let mut section = format!("\n---\nAssembled at address `{}`:", line.address.to_usize());
+
+        if let Some(instruction) = line.instruction {
+            section.push_str(&format!(" `{}`", format_instruction(instruction)));
+        }
+
+        section.push_str(&format!("\n\nWord = `{}`\n", format_word(line.word)));
+        section
+    }
+
     fn on_line(&mut self, line: &ast::Line) {
+        self.current = self.assembled.get(line.span()).copied();
         line.loc().inspect(|loc| self.on_loc(loc));
         self.on_op_address(line.op_address());
     }
@@ -259,14 +297,52 @@ impl<'a> Factory<'a> {
     fn on_i_part(&mut self, i_part: &ast::IPart) {
         match i_part.kind() {
             ast::IPartKind::Empty => {}
-            ast::IPartKind::Expr(expr) => self.on_expr(expr),
+            ast::IPartKind::Expr(expr) => {
+                let contents = self.current.and_then(|line| line.instruction).map(|instruction| {
+                    match instruction.index() as u8 {
+                        0 => "Index: none".to_string(),
+                        index => format!("Index register `rI{index}`"),
+                    }
+                });
+
+                self.on_part_expr(i_part.span(), expr, contents);
+            }
         }
     }
 
     fn on_f_part(&mut self, f_part: &ast::FPart) {
         match f_part.kind() {
             ast::FPartKind::Empty => {}
-            ast::FPartKind::Expr(expr) => self.on_expr(expr),
+            ast::FPartKind::Expr(expr) => {
+                let contents = self.current.and_then(|line| line.instruction).map(|instruction| {
+                    let field = instruction.field().to_u8();
+
+                    format!("Field `{}` = {field}", format_field(field))
+                });
+
+                self.on_part_expr(f_part.span(), expr, contents);
+            }
+        }
+    }
+
+    /// Adds hovers for an index or field part: `contents` describes the whole part, and the
+    /// expression's own hovers take precedence unless it uses no symbols: numbers on their own say
+    /// less than what they mean here.
+    fn on_part_expr(&mut self, span: Span, expr: &ast::Expr, contents: Option<String>) {
+        let no_symbols = std::iter::once(expr.head())
+            .chain(expr.tail().iter().map(|(_, atomic)| atomic))
+            .all(|atomic| !matches!(atomic.kind(), ast::AtomicExprKind::Symbol(_)));
+
+        if let Some(contents) = contents {
+            if no_symbols {
+                self.on_expr(expr);
+                self.add_hover(span, contents);
+            } else {
+                self.add_hover(span, contents);
+                self.on_expr(expr);
+            }
+        } else {
+            self.on_expr(expr);
         }
     }
 }

@@ -20,6 +20,8 @@ pub struct ClientFeatures {
     pub pull_configuration: bool,
     /// The client lets the server register for configuration changes at runtime.
     pub dynamic_configuration_changes: bool,
+    /// Whether the client can be asked to request inlay hints again.
+    pub inlay_hint_refresh: bool,
 }
 
 impl ClientFeatures {
@@ -50,6 +52,10 @@ impl ClientFeatures {
             dynamic_configuration_changes: workspace
                 .and_then(|ws| ws.did_change_configuration.as_ref())
                 .and_then(|change| change.dynamic_registration)
+                .unwrap_or(false),
+            inlay_hint_refresh: workspace
+                .and_then(|ws| ws.inlay_hint.as_ref())
+                .and_then(|hint| hint.refresh_support)
                 .unwrap_or(false),
         }
     }
@@ -84,7 +90,8 @@ mod tests {
             },
             "workspace": {
                 "configuration": true,
-                "didChangeConfiguration": { "dynamicRegistration": true }
+                "didChangeConfiguration": { "dynamicRegistration": true },
+                "inlayHint": { "refreshSupport": true }
             }
         })));
 
@@ -97,6 +104,7 @@ mod tests {
                 related_information: true,
                 pull_configuration: true,
                 dynamic_configuration_changes: true,
+                inlay_hint_refresh: true,
             }
         );
     }

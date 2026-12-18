@@ -3,15 +3,20 @@ use std::str::FromStr;
 use mixlib::symbol::{Symbol, SymbolName, SymbolNameTryFromErrorKind};
 use thiserror::Error;
 use tokio::sync::OnceCell;
+
+use crate::settings::InlayHintSettings;
 use tower_lsp_server::ls_types as lsp;
 
 mod assemble;
+mod assembled;
 mod completion;
 mod diagnostics;
 mod formatting;
 mod hovers;
+mod inlay;
 mod offsets;
 mod parse;
+mod signature;
 mod structure;
 mod symbols;
 
@@ -261,6 +266,28 @@ impl Document {
             }),
             range: Some(hover.range()),
         })
+    }
+
+    pub async fn get_signature_help(&self, pos: lsp::Position) -> Option<lsp::SignatureHelp> {
+        let offset = self.offsets.position_to_offset(pos)?;
+        let line = self.offsets.lineno_to_span(pos.line as usize)?;
+        let line_text = self.text.get(line.start..line.end)?.trim_end_matches(['\r', '\n']);
+
+        signature::signature_help(line_text, offset - line.start)
+    }
+
+    pub async fn get_inlay_hints(
+        &self,
+        range: lsp::Range,
+        settings: &InlayHintSettings,
+    ) -> Vec<lsp::InlayHint> {
+        inlay::inlay_hints(
+            range,
+            settings,
+            &self.offsets,
+            self.get_or_init_parse().await.ast(),
+            self.get_or_init_assemble().await.kind().ok(),
+        )
     }
 
     pub async fn get_completion(&self, pos: lsp::Position) -> Option<Vec<lsp::CompletionItem>> {
