@@ -10,7 +10,6 @@ use tower_lsp_server::{LspService, Server};
 mod backend;
 mod constants;
 mod document;
-mod keyword;
 mod log;
 
 pub mod client;

@@ -290,12 +290,17 @@ impl Document {
         )
     }
 
-    pub async fn get_completion(&self, pos: lsp::Position) -> Option<Vec<lsp::CompletionItem>> {
+    pub async fn get_completion(
+        &self,
+        pos: lsp::Position,
+        snippets: bool,
+    ) -> Option<Vec<lsp::CompletionItem>> {
         completion::document_completion(
             pos,
             &self.text,
             &self.offsets,
             self.get_or_init_symbol_db().await,
+            snippets,
         )
     }
 

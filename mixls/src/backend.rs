@@ -139,7 +139,10 @@ impl LanguageServer for Backend {
                 }),
                 inlay_hint_provider: Some(lsp::OneOf::Left(true)),
                 hover_provider: Some(lsp::HoverProviderCapability::Simple(true)),
-                completion_provider: Some(lsp::CompletionOptions { ..Default::default() }),
+                completion_provider: Some(lsp::CompletionOptions {
+                    trigger_characters: Some(vec![" ".into(), ",".into(), "(".into()]),
+                    ..Default::default()
+                }),
                 ..Default::default()
             },
             server_info: Some(lsp::ServerInfo {
@@ -470,7 +473,7 @@ impl LanguageServer for Backend {
         let lsp::TextDocumentIdentifier { uri } = text_document;
 
         if let Some(document) = self.documents.get(&uri) {
-            Ok(document.get_completion(position).await.map(Into::into))
+            Ok(document.get_completion(position, self.features().snippets).await.map(Into::into))
         } else {
             self.log(LogEvent::CompletionUnopened { uri }).await;
             Ok(None)
