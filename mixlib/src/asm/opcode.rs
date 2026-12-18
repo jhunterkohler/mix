@@ -148,7 +148,7 @@ impl OpCode {
         unsafe { transmute(self) }
     }
 
-    pub const fn from_byte(value: Byte) -> OpCode {
+    pub const fn from_byte(value: Byte) -> Self {
         unsafe { transmute(value) }
     }
 }
@@ -160,7 +160,7 @@ impl From<OpCode> for Byte {
 }
 
 impl From<Byte> for OpCode {
-    fn from(value: Byte) -> OpCode {
-        OpCode::from_byte(value)
+    fn from(value: Byte) -> Self {
+        Self::from_byte(value)
     }
 }

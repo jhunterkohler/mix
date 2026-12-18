@@ -17,8 +17,8 @@ pub struct Machine {
 }
 
 impl Machine {
-    pub fn new(devices: Option<DeviceList>) -> Machine {
-        Machine {
+    pub fn new(devices: Option<DeviceList>) -> Self {
+        Self {
             registers: Default::default(),
             overflow_toggle: Default::default(),
             comparison_indicator: Ordering::Equal,
@@ -121,6 +121,6 @@ impl Machine {
 
 impl Default for Machine {
     fn default() -> Self {
-        Machine::new(None)
+        Self::new(None)
     }
 }

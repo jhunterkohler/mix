@@ -315,7 +315,7 @@ impl From<Char> for Byte {
 
 impl From<Char> for u8 {
     fn from(value: Char) -> Self {
-        value as u8
+        value as Self
     }
 }
 
@@ -337,7 +337,7 @@ impl TryFrom<Byte> for Char {
     type Error = TryFromCharError;
 
     fn try_from(value: Byte) -> Result<Self, Self::Error> {
-        Char::try_from(u8::from(value))
+        Self::try_from(u8::from(value))
     }
 }
 
@@ -369,7 +369,7 @@ impl Encode for Char {
 
 impl Decode for Char {
     fn decode<R: io::Read>(r: R) -> io::Result<Self> {
-        Char::try_from(u8::decode(r)?).map_err(|_| EncodingError(()).into())
+        Self::try_from(u8::decode(r)?).map_err(|_| EncodingError(()).into())
     }
 }
 

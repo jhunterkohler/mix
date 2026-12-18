@@ -125,7 +125,7 @@ macro_rules! define_register_access {
 
 impl MachineRegisters {
     pub const fn new() -> Self {
-        MachineRegisters {
+        Self {
             reg_a: Word::POS_ZERO,
             reg_x: Word::POS_ZERO,
             reg_j: LocationCounter::MIN,
@@ -152,7 +152,7 @@ impl MachineRegisters {
 
     /// Set everything to zero.
     pub const fn reset(&mut self) {
-        *self = MachineRegisters::new();
+        *self = Self::new();
     }
 
     pub const fn word_reg(&self, reg: WordReg) -> Word {

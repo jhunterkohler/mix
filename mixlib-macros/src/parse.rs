@@ -32,8 +32,8 @@ pub enum SignLit {
 impl SignLit {
     fn span(&self) -> proc_macro2::Span {
         match self {
-            SignLit::Plus(token) => token.span,
-            SignLit::Minus(token) => token.span,
+            Self::Plus(token) => token.span,
+            Self::Minus(token) => token.span,
         }
     }
 }
@@ -54,12 +54,12 @@ impl Parse for SignLit {
 impl ToTokens for SignLit {
     fn to_tokens(&self, tokens: &mut TokenStream) {
         let stream = match self {
-            SignLit::Plus(plus) => {
+            Self::Plus(plus) => {
                 let span = plus.span;
                 let path = MixlibPath::new_spanned(span);
                 quote_spanned! { span => #path::num::Sign::Plus }
             }
-            SignLit::Minus(minus) => {
+            Self::Minus(minus) => {
                 let span = minus.span;
                 let path = MixlibPath::new_spanned(span);
                 quote_spanned! { span => #path::num::Sign::Minus }
@@ -312,8 +312,8 @@ impl Parse for ShortLit {
 impl ToTokens for ShortLit {
     fn to_tokens(&self, tokens: &mut TokenStream) {
         match self {
-            ShortLit::Bytes(bytes) => bytes.to_tokens(tokens),
-            ShortLit::Int(int) => int.to_tokens(tokens),
+            Self::Bytes(bytes) => bytes.to_tokens(tokens),
+            Self::Int(int) => int.to_tokens(tokens),
         }
     }
 }
@@ -362,8 +362,8 @@ impl Parse for WordLit {
 impl ToTokens for WordLit {
     fn to_tokens(&self, tokens: &mut TokenStream) {
         match self {
-            WordLit::Bytes(bytes) => bytes.to_tokens(tokens),
-            WordLit::Int(int) => int.to_tokens(tokens),
+            Self::Bytes(bytes) => bytes.to_tokens(tokens),
+            Self::Int(int) => int.to_tokens(tokens),
         }
     }
 }
@@ -465,8 +465,8 @@ impl Parse for FieldLit {
 impl ToTokens for FieldLit {
     fn to_tokens(&self, tokens: &mut TokenStream) {
         match self {
-            FieldLit::Parts(parts) => parts.to_tokens(tokens),
-            FieldLit::Int(int) => int.to_tokens(tokens),
+            Self::Parts(parts) => parts.to_tokens(tokens),
+            Self::Int(int) => int.to_tokens(tokens),
         }
     }
 }

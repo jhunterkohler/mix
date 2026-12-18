@@ -32,8 +32,8 @@ impl Span {
     /// assert_eq!(span.start, 123);
     /// assert_eq!(span.end, 456);
     /// ```
-    pub const fn new(start: usize, end: usize) -> Span {
-        Span { start, end }
+    pub const fn new(start: usize, end: usize) -> Self {
+        Self { start, end }
     }
 
     /// Create an empty span at `pos` with start and end equal.
@@ -48,8 +48,8 @@ impl Span {
     /// assert_eq!(span.start, 123);
     /// assert_eq!(span.end, 123);
     /// ```
-    pub const fn empty(pos: usize) -> Span {
-        Span::new(pos, pos)
+    pub const fn empty(pos: usize) -> Self {
+        Self::new(pos, pos)
     }
 
     /// Returns `true` if the span is empty.
@@ -107,8 +107,8 @@ impl Span {
     /// assert_eq!(new_span.start, 0);
     /// assert_eq!(new_span.end, 2);
     /// ```
-    pub const fn with_start(self, new_start: usize) -> Span {
-        Span::new(new_start, self.end)
+    pub const fn with_start(self, new_start: usize) -> Self {
+        Self::new(new_start, self.end)
     }
 
     /// Returns a new span replacing end with `new_end`.
@@ -124,8 +124,8 @@ impl Span {
     /// assert_eq!(new_span.start, 1);
     /// assert_eq!(new_span.end, 3);
     /// ```
-    pub const fn with_end(self, new_end: usize) -> Span {
-        Span::new(self.start, new_end)
+    pub const fn with_end(self, new_end: usize) -> Self {
+        Self::new(self.start, new_end)
     }
 }
 
@@ -144,7 +144,7 @@ impl IndexMut<Span> for [u8] {
 }
 
 impl Index<Span> for str {
-    type Output = str;
+    type Output = Self;
 
     fn index(&self, index: Span) -> &Self::Output {
         &self[index.start..index.end]
@@ -165,7 +165,7 @@ impl From<Span> for Range<usize> {
 
 impl From<Range<usize>> for Span {
     fn from(range: Range<usize>) -> Self {
-        Span::new(range.start, range.end)
+        Self::new(range.start, range.end)
     }
 }
 
@@ -179,6 +179,6 @@ impl Encode for Span {
 
 impl Decode for Span {
     fn decode<R: io::Read>(mut r: R) -> io::Result<Self> {
-        Ok(Span::new(usize::decode(&mut r)?, usize::decode(&mut r)?))
+        Ok(Self::new(usize::decode(&mut r)?, usize::decode(&mut r)?))
     }
 }

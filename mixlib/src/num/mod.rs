@@ -37,7 +37,7 @@ pub enum Sign {
 }
 
 impl Mul for Sign {
-    type Output = Sign;
+    type Output = Self;
 
     /// Returns the algebraic multiple of the signs.
     ///
@@ -78,7 +78,7 @@ impl Neg for Sign {
 
 impl fmt::Display for Sign {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_char(if *self == Sign::Plus { '+' } else { '-' })
+        f.write_char(if *self == Self::Plus { '+' } else { '-' })
     }
 }
 
@@ -211,10 +211,10 @@ impl Byte {
     /// ```
     pub const fn overflowing_mul(self, rhs: Self) -> (Self, bool) {
         let value = self.0 as u16 * rhs.0 as u16;
-        let bits = value as u8 & Byte::VALUE_MASK;
-        let overflow = value > Byte::VALUE_MASK as u16;
+        let bits = value as u8 & Self::VALUE_MASK;
+        let overflow = value > Self::VALUE_MASK as u16;
 
-        (Byte(bits), overflow)
+        (Self(bits), overflow)
     }
 
     const VALUE_MASK: u8 = (1 << Self::BITS) - 1;
@@ -247,7 +247,7 @@ impl Encode for Byte {
 
 impl Decode for Byte {
     fn decode<R: io::Read>(r: R) -> io::Result<Self> {
-        Byte::from_u8(u8::decode(r)?).ok_or_else(|| EncodingError(()).into())
+        Self::from_u8(u8::decode(r)?).ok_or_else(|| EncodingError(()).into())
     }
 }
 
@@ -713,15 +713,15 @@ impl Short {
     const VALUE_MASK: u16 = Self::SIGN_MASK - 1;
 
     const fn mask_sign(self) -> u16 {
-        self.0 & Short::SIGN_MASK
+        self.0 & Self::SIGN_MASK
     }
 
     const fn mask_value(self) -> u16 {
-        self.0 & Short::VALUE_MASK
+        self.0 & Self::VALUE_MASK
     }
 
-    const fn const_neg(self) -> Short {
-        Short(self.0 ^ Short::SIGN_MASK)
+    const fn const_neg(self) -> Self {
+        Self(self.0 ^ Self::SIGN_MASK)
     }
 }
 
@@ -753,12 +753,12 @@ impl TryFrom<Word> for Short {
         // Sign bit is cut off by the cast.
         let value_bits = value.0 as u16;
 
-        Ok(Short(sign_bit | value_bits))
+        Ok(Self(sign_bit | value_bits))
     }
 }
 
 impl Neg for Short {
-    type Output = Short;
+    type Output = Self;
 
     fn neg(self) -> Self::Output {
         self.const_neg()
@@ -813,7 +813,7 @@ impl Decode for Short {
 
         let repr = u16::decode(r)?;
         if repr & BAD_BITS == 0 {
-            Ok(Short(repr))
+            Ok(Self(repr))
         } else {
             Err(EncodingError(()).into())
         }
@@ -831,7 +831,7 @@ impl Word {
 
     /// The smallest value that can be represented by [`Word`]. Equal to
     /// &minus;(2<sup>30</sup> &minus; 1).
-    pub const MIN: Self = Self(Self::VALUE_MASK | Word::SIGN_MASK);
+    pub const MIN: Self = Self(Self::VALUE_MASK | Self::SIGN_MASK);
 
     /// Size of this integer type in bits.
     pub const BITS: u32 = Self::BYTES * Byte::BITS;
@@ -1182,7 +1182,7 @@ impl Word {
     /// assert_eq!(word!(-1).abs(), word!(1));
     /// assert_eq!(word!(-0).abs().sign(), Sign::Plus);
     /// ```
-    pub const fn abs(self) -> Word {
+    pub const fn abs(self) -> Self {
         Self(self.mask_value())
     }
 
@@ -1260,12 +1260,12 @@ impl Word {
             let res_value = added & Self::VALUE_MASK;
             let overflow = added > Self::VALUE_MASK;
 
-            (Word(lhs_sign | res_value), overflow)
+            (Self(lhs_sign | res_value), overflow)
         } else if lhs_value >= rhs_value {
             // Propogates sign of `self` on zero.
-            (Word(lhs_sign | (lhs_value - rhs_value)), false)
+            (Self(lhs_sign | (lhs_value - rhs_value)), false)
         } else {
-            (Word(rhs_sign | (rhs_value - lhs_value)), false)
+            (Self(rhs_sign | (rhs_value - lhs_value)), false)
         }
     }
 
@@ -1289,7 +1289,7 @@ impl Word {
         let res_value = mulled as u32 & Self::VALUE_MASK;
         let overflow = mulled > Self::VALUE_MASK as u64;
 
-        (Word(res_sign | res_value), overflow)
+        (Self(res_sign | res_value), overflow)
     }
 
     /// Returns the value of `self` as if loaded from memory by a MIX machine
@@ -1394,7 +1394,7 @@ impl Word {
         let third_byte = (value.0 & BYTE1_MASK) << 2 * Byte::BITS;
         let other_bits = self.0 & !BYTE3_MASK;
 
-        Word(third_byte | other_bits)
+        Self(third_byte | other_bits)
     }
 
     /// Returns `self` as though its (4:4) field has been set by `value`.
@@ -1409,14 +1409,14 @@ impl Word {
     ///     word![+, 1, 2, 3, 10, 5]
     /// );
     /// ```
-    pub const fn with_field(self, value: Word) -> Word {
+    pub const fn with_field(self, value: Self) -> Self {
         const BYTE1_MASK: u32 = (1 << Byte::BITS) - 1;
         const BYTE2_MASK: u32 = BYTE1_MASK << Byte::BITS;
 
         let fourth_byte = (value.0 & BYTE1_MASK) << Byte::BITS;
         let other_bits = self.0 & !BYTE2_MASK;
 
-        Word(fourth_byte | other_bits)
+        Self(fourth_byte | other_bits)
     }
 
     /// Returns `self` as though its (5:5) field has been set by `value`.
@@ -1431,19 +1431,19 @@ impl Word {
     ///     word![+, 1, 2, 3, 4, 10]
     /// );
     /// ```
-    pub const fn with_opcode(self, value: Word) -> Word {
+    pub const fn with_opcode(self, value: Self) -> Self {
         const BYTE1_MASK: u32 = (1 << Byte::BITS) - 1;
 
         let fifth_byte = value.0 & BYTE1_MASK;
         let other_bits = self.0 & !BYTE1_MASK;
 
-        Word(fifth_byte | other_bits)
+        Self(fifth_byte | other_bits)
     }
 
-    pub const fn with_sign(self, sign: Sign) -> Word {
+    pub const fn with_sign(self, sign: Sign) -> Self {
         let sign_bit = (sign as u32) << 30;
         let value_bits = self.mask_value();
-        Word(sign_bit | value_bits)
+        Self(sign_bit | value_bits)
     }
 
     const SIGN_MASK: u32 = 1 << 30;
@@ -1451,15 +1451,15 @@ impl Word {
     const MASK: u32 = Self::SIGN_MASK | Self::VALUE_MASK;
 
     const fn mask_sign(self) -> u32 {
-        self.0 & Word::SIGN_MASK
+        self.0 & Self::SIGN_MASK
     }
 
     const fn mask_value(self) -> u32 {
-        self.0 & Word::VALUE_MASK
+        self.0 & Self::VALUE_MASK
     }
 
-    const fn const_neg(self) -> Word {
-        Word(self.0 ^ Word::SIGN_MASK)
+    const fn const_neg(self) -> Self {
+        Self(self.0 ^ Self::SIGN_MASK)
     }
 }
 
@@ -1478,15 +1478,15 @@ impl_int_repr! {
 impl From<Short> for Word {
     fn from(value: Short) -> Self {
         let sign_bit =
-            (value.mask_sign() as u32) << (Word::BITS - Short::BITS);
+            (value.mask_sign() as u32) << (Self::BITS - Short::BITS);
         let value_bits = value.mask_value() as u32;
 
-        Word(sign_bit | value_bits)
+        Self(sign_bit | value_bits)
     }
 }
 
 impl Neg for Word {
-    type Output = Word;
+    type Output = Self;
 
     fn neg(self) -> Self::Output {
         self.const_neg()
@@ -1538,8 +1538,8 @@ impl Encode for Word {
 impl Decode for Word {
     fn decode<R: io::Read>(r: R) -> io::Result<Self> {
         let repr = u32::decode(r)?;
-        if repr & !Word::MASK == 0 {
-            Ok(Word(repr))
+        if repr & !Self::MASK == 0 {
+            Ok(Self(repr))
         } else {
             Err(EncodingError(()).into())
         }
@@ -1561,11 +1561,11 @@ pub struct LocationCounter(u16);
 impl LocationCounter {
     /// The smallest value that can be represented by [`LocationCounter`].
     /// Equal to 0.
-    pub const MIN: LocationCounter = LocationCounter(0);
+    pub const MIN: Self = Self(0);
 
     /// The largest value that can be represented by [`LocationCounter`]. Equal
     /// to (2<sup>12</sup> &minus; 1).
-    pub const MAX: LocationCounter = LocationCounter((1 << 12) - 1);
+    pub const MAX: Self = Self((1 << 12) - 1);
 
     /// Converts a [`MemoryAddress`] to `usize`.
     pub const fn to_usize(self) -> usize {
@@ -1573,9 +1573,9 @@ impl LocationCounter {
     }
 
     /// Converts a `usize` to [`MemoryAddress`].
-    pub const fn from_usize(value: usize) -> Option<LocationCounter> {
-        if value <= LocationCounter::MAX.to_usize() {
-            Some(LocationCounter(value as u16))
+    pub const fn from_usize(value: usize) -> Option<Self> {
+        if value <= Self::MAX.to_usize() {
+            Some(Self(value as u16))
         } else {
             None
         }
@@ -1587,20 +1587,20 @@ impl LocationCounter {
     ///
     /// This results in undefined behavior if `value >
     /// LocationCounter::MAX.to_usize()`.
-    pub const unsafe fn from_usize_unchecked(value: usize) -> LocationCounter {
-        debug_assert!(value <= LocationCounter::MAX.to_usize());
-        LocationCounter(value as u16)
+    pub const unsafe fn from_usize_unchecked(value: usize) -> Self {
+        debug_assert!(value <= Self::MAX.to_usize());
+        Self(value as u16)
     }
 
-    pub const fn location_after(address: MemoryAddress) -> LocationCounter {
+    pub const fn location_after(address: MemoryAddress) -> Self {
         // SAFETY: MemoryAddress::MAX + 1 = 4000 < 4095 = LocationCounter::MAX
         unsafe {
-            LocationCounter::from_usize_unchecked(address.to_usize() + 1)
+            Self::from_usize_unchecked(address.to_usize() + 1)
         }
     }
 
-    pub const fn increment(self) -> Option<LocationCounter> {
-        LocationCounter::from_usize(self.to_usize() + 1)
+    pub const fn increment(self) -> Option<Self> {
+        Self::from_usize(self.to_usize() + 1)
     }
 }
 
@@ -1631,7 +1631,7 @@ impl Encode for LocationCounter {
 
 impl Decode for LocationCounter {
     fn decode<R: io::Read>(r: R) -> io::Result<Self> {
-        LocationCounter::from_usize(u16::decode(r)? as usize)
+        Self::from_usize(u16::decode(r)? as usize)
             .ok_or_else(|| EncodingError(()).into())
     }
 }
@@ -1692,7 +1692,7 @@ pub struct FieldSpec {
 impl FieldSpec {
     pub const fn from_parts(left: u8, right: u8) -> Option<Self> {
         if left <= right && right <= 5 {
-            Some(FieldSpec { byte: 8 * left + right })
+            Some(Self { byte: 8 * left + right })
         } else {
             None
         }

@@ -36,7 +36,7 @@ impl Program {
         <Self as Encode>::encode(self, w)
     }
 
-    pub fn decode<R: io::Read>(r: R) -> io::Result<Program> {
+    pub fn decode<R: io::Read>(r: R) -> io::Result<Self> {
         <Self as Decode>::decode(r)
     }
 }
@@ -51,7 +51,7 @@ impl Encode for Program {
 
 impl Decode for Program {
     fn decode<R: io::Read>(mut r: R) -> io::Result<Self> {
-        Ok(Program {
+        Ok(Self {
             entry_point: Decode::decode(&mut r)?,
             sections: Decode::decode(&mut r)?,
             debug_info: Decode::decode(&mut r)?,
@@ -93,7 +93,7 @@ impl Encode for ProgramSection {
 
 impl Decode for ProgramSection {
     fn decode<R: io::Read>(mut r: R) -> io::Result<Self> {
-        Ok(ProgramSection {
+        Ok(Self {
             address: Decode::decode(&mut r)?,
             data: Decode::decode(&mut r)?,
         })
@@ -217,7 +217,7 @@ impl Encode for ProgramDebugInfo {
 
 impl Decode for ProgramDebugInfo {
     fn decode<R: io::Read>(mut r: R) -> io::Result<Self> {
-        Ok(ProgramDebugInfo {
+        Ok(Self {
             source_map: Decode::decode(&mut r)?,
             source_path: Decode::decode(&mut r)?,
             source_hash: Decode::decode(&mut r)?,
@@ -273,7 +273,7 @@ impl Encode for SymbolDebugInfo {
 
 impl Decode for SymbolDebugInfo {
     fn decode<R: io::Read>(mut r: R) -> io::Result<Self> {
-        Ok(SymbolDebugInfo {
+        Ok(Self {
             symbol: Decode::decode(&mut r)?,
             definition: Decode::decode(&mut r)?,
             references: Decode::decode(&mut r)?,
@@ -317,7 +317,7 @@ impl Encode for ConstantDebugInfo {
 
 impl Decode for ConstantDebugInfo {
     fn decode<R: io::Read>(mut r: R) -> io::Result<Self> {
-        Ok(ConstantDebugInfo {
+        Ok(Self {
             definition: Decode::decode(&mut r)?,
             address: Decode::decode(&mut r)?,
             value: Decode::decode(&mut r)?,
@@ -360,7 +360,7 @@ impl Encode for LiteralConstantDebugInfo {
 
 impl Decode for LiteralConstantDebugInfo {
     fn decode<R: io::Read>(mut r: R) -> io::Result<Self> {
-        Ok(LiteralConstantDebugInfo {
+        Ok(Self {
             definition: Decode::decode(&mut r)?,
             address: Decode::decode(&mut r)?,
             value: Decode::decode(&mut r)?,
@@ -403,7 +403,7 @@ impl Encode for AlfStringDebugInfo {
 
 impl Decode for AlfStringDebugInfo {
     fn decode<R: io::Read>(mut r: R) -> io::Result<Self> {
-        Ok(AlfStringDebugInfo {
+        Ok(Self {
             definition: Decode::decode(&mut r)?,
             address: Decode::decode(&mut r)?,
             chars: Decode::decode(&mut r)?,
@@ -436,7 +436,7 @@ impl Encode for LocationLiteralDebugInfo {
 
 impl Decode for LocationLiteralDebugInfo {
     fn decode<R: io::Read>(mut r: R) -> io::Result<Self> {
-        Ok(LocationLiteralDebugInfo {
+        Ok(Self {
             span: Decode::decode(&mut r)?,
             value: Decode::decode(&mut r)?,
         })

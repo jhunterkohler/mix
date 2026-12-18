@@ -48,7 +48,7 @@ impl EncodingError {
     /// impls.
     pub(crate) fn replace_unexpected_eof(e: io::Error) -> io::Error {
         match e.kind() {
-            io::ErrorKind::UnexpectedEof => EncodingError(()).into(),
+            io::ErrorKind::UnexpectedEof => Self(()).into(),
             _ => e,
         }
     }
@@ -56,7 +56,7 @@ impl EncodingError {
 
 impl From<EncodingError> for io::Error {
     fn from(value: EncodingError) -> Self {
-        io::Error::new(io::ErrorKind::InvalidData, value)
+        Self::new(io::ErrorKind::InvalidData, value)
     }
 }
 
@@ -159,7 +159,7 @@ impl Encode for bool {
 /// value other than `0` or `1`.
 impl Decode for bool {
     fn decode<R: io::Read>(r: R) -> io::Result<Self> {
-        bool::try_from(u8::decode(r)?).map_err(|_| EncodingError(()).into())
+        Self::try_from(u8::decode(r)?).map_err(|_| EncodingError(()).into())
     }
 }
 
@@ -205,7 +205,7 @@ impl<T: Decode> Decode for Vec<T> {
     fn decode<R: io::Read>(mut r: R) -> io::Result<Self> {
         let len = usize::decode(&mut r)?;
         if len <= MAX_COLLECTION_SIZE {
-            let mut dest = Vec::with_capacity(len);
+            let mut dest = Self::with_capacity(len);
             for _ in 0..len {
                 dest.push(T::decode(&mut r)?);
             }
@@ -244,7 +244,7 @@ where
         let len = usize::decode(&mut r)?;
         if len <= MAX_COLLECTION_SIZE {
             let mut dest =
-                HashMap::with_capacity_and_hasher(len, S::default());
+                Self::with_capacity_and_hasher(len, S::default());
 
             for _ in 0..len {
                 let k = K::decode(&mut r)?;
@@ -285,7 +285,7 @@ impl Encode for String {
 /// Returns an [`EncodingError`] if the decoded bytes are not valid UTF-8.
 impl Decode for String {
     fn decode<R: io::Read>(r: R) -> io::Result<Self> {
-        String::from_utf8(Vec::<u8>::decode(r)?)
+        Self::from_utf8(Vec::<u8>::decode(r)?)
             .map_err(|_| EncodingError(()).into())
     }
 }
@@ -334,7 +334,7 @@ impl Decode for OsString {
             }
             unix => {
                 use std::os::unix::ffi::OsStringExt;
-                Ok(OsString::from_vec(Vec::decode(r)?))
+                Ok(Self::from_vec(Vec::decode(r)?))
             }
             target_os = "wasi" => {
                 use std::os::wasi::ffi::OsStringExt;
@@ -361,7 +361,7 @@ impl Encode for PathBuf {
 /// Decodes the layout written by the [`Encode`] impl for [`OsStr`].
 impl Decode for PathBuf {
     fn decode<R: io::Read>(r: R) -> io::Result<Self> {
-        Ok(PathBuf::from(OsString::decode(r)?))
+        Ok(Self::from(OsString::decode(r)?))
     }
 }
 

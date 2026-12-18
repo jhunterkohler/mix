@@ -18,10 +18,10 @@ pub struct MemoryAddress(u16);
 
 impl MemoryAddress {
     /// The minimum memory address. Equal to 0.
-    pub const MIN: MemoryAddress = MemoryAddress(0);
+    pub const MIN: Self = Self(0);
 
     /// The maximum memory address. Equal to 3999.
-    pub const MAX: MemoryAddress = MemoryAddress(3999);
+    pub const MAX: Self = Self(3999);
 
     /// Converts a [`MemoryAddress`] to `usize`.
     pub const fn to_usize(self) -> usize {
@@ -29,9 +29,9 @@ impl MemoryAddress {
     }
 
     /// Converts a `usize` to [`MemoryAddress`].
-    pub const fn from_usize(value: usize) -> Option<MemoryAddress> {
-        if value <= MemoryAddress::MAX.to_usize() {
-            Some(MemoryAddress(value as u16))
+    pub const fn from_usize(value: usize) -> Option<Self> {
+        if value <= Self::MAX.to_usize() {
+            Some(Self(value as u16))
         } else {
             None
         }
@@ -43,9 +43,9 @@ impl MemoryAddress {
     ///
     /// This results in undefined behavior if `value >
     /// MemoryAddress::MAX.to_usize()`.
-    pub const unsafe fn from_usize_unchecked(value: usize) -> MemoryAddress {
-        debug_assert!(value <= MemoryAddress::MAX.to_usize());
-        MemoryAddress(value as u16)
+    pub const unsafe fn from_usize_unchecked(value: usize) -> Self {
+        debug_assert!(value <= Self::MAX.to_usize());
+        Self(value as u16)
     }
 }
 
@@ -76,7 +76,7 @@ impl Encode for MemoryAddress {
 
 impl Decode for MemoryAddress {
     fn decode<R: io::Read>(r: R) -> io::Result<Self> {
-        MemoryAddress::from_usize(u16::decode(r)? as usize)
+        Self::from_usize(u16::decode(r)? as usize)
             .ok_or_else(|| EncodingError(()).into())
     }
 }
@@ -125,7 +125,7 @@ impl MemoryRange {
         self.last.to_usize() < self.start.to_usize()
     }
 
-    pub const fn is_overlapping(&self, other: &MemoryRange) -> bool {
+    pub const fn is_overlapping(&self, other: &Self) -> bool {
         let r1 = self.to_range_usize();
         let r2 = other.to_range_usize();
         r1.start < r2.end && r2.start < r1.end
@@ -140,13 +140,13 @@ impl MemoryRange {
 
 impl From<MemoryAddress> for MemoryRange {
     fn from(value: MemoryAddress) -> Self {
-        MemoryRange::new(value, value)
+        Self::new(value, value)
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Memory {
-    data: Box<[Word; Memory::LEN]>,
+    data: Box<[Word; Self::LEN]>,
 }
 
 impl Memory {
@@ -196,7 +196,7 @@ impl Memory {
 
 impl Default for Memory {
     fn default() -> Self {
-        Memory::new()
+        Self::new()
     }
 }
 

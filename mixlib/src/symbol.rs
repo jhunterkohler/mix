@@ -109,7 +109,7 @@ impl SymbolName {
     /// an error otherwise.
     pub fn from_bytes(
         src: &[u8],
-    ) -> Result<SymbolName, SymbolNameTryFromError> {
+    ) -> Result<Self, SymbolNameTryFromError> {
         Self::check_bytes(src)?;
 
         // SAFETY: Just checked src valid.
@@ -121,12 +121,12 @@ impl SymbolName {
     /// # Safety
     ///
     /// The input `src` must be a valid non-local symbol name.
-    pub unsafe fn from_bytes_unchecked(src: &[u8]) -> SymbolName {
+    pub unsafe fn from_bytes_unchecked(src: &[u8]) -> Self {
         debug_assert!(Self::check_bytes(src).is_ok());
 
         let mut data = [0; 10];
         data[0..src.len()].copy_from_slice(src);
-        SymbolName { data, len: src.len() as u8 }
+        Self { data, len: src.len() as u8 }
     }
 
     fn check_bytes(src: &[u8]) -> Result<(), SymbolNameTryFromError> {
@@ -228,7 +228,7 @@ impl Decode for SymbolName {
         r.read_exact(&mut buf[0..len])
             .map_err(EncodingError::replace_unexpected_eof)?;
 
-        SymbolName::from_bytes(&buf[0..len])
+        Self::from_bytes(&buf[0..len])
             .map_err(|_| EncodingError(()).into())
     }
 }
@@ -240,14 +240,14 @@ pub struct SymbolIndex(u8);
 
 impl SymbolIndex {
     /// Minimum symbol index. Equal to 1.
-    pub const MIN: SymbolIndex = SymbolIndex(0);
+    pub const MIN: Self = Self(0);
 
     /// Maximum symbol index. Equal to 9.
-    pub const MAX: SymbolIndex = SymbolIndex(9);
+    pub const MAX: Self = Self(9);
 
     /// Create a symbol index from `usize`.
-    pub const fn from_usize(index: usize) -> Option<SymbolIndex> {
-        if index < 10 { Some(SymbolIndex(index as u8)) } else { None }
+    pub const fn from_usize(index: usize) -> Option<Self> {
+        if index < 10 { Some(Self(index as u8)) } else { None }
     }
 
     /// Crate a symbol index from `usize` without error checking.
@@ -255,9 +255,9 @@ impl SymbolIndex {
     /// # Safety
     ///
     /// It must be that `index` is a valid symbol index: 0 &le; index &le; 9.
-    pub const unsafe fn from_usize_unchecked(index: usize) -> SymbolIndex {
+    pub const unsafe fn from_usize_unchecked(index: usize) -> Self {
         debug_assert!(index < 10);
-        SymbolIndex(index as u8)
+        Self(index as u8)
     }
 
     /// Convert symbol index to `usize`.
@@ -329,21 +329,21 @@ pub enum Symbol {
 
 impl From<SymbolIndex> for Symbol {
     fn from(value: SymbolIndex) -> Self {
-        Symbol::Local(value)
+        Self::Local(value)
     }
 }
 
 impl From<SymbolName> for Symbol {
     fn from(value: SymbolName) -> Self {
-        Symbol::NonLocal(value)
+        Self::NonLocal(value)
     }
 }
 
 impl fmt::Display for Symbol {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Symbol::Local(index) => index.fmt(f),
-            Symbol::NonLocal(name) => name.fmt(f),
+            Self::Local(index) => index.fmt(f),
+            Self::NonLocal(name) => name.fmt(f),
         }
     }
 }
@@ -351,11 +351,11 @@ impl fmt::Display for Symbol {
 impl Encode for Symbol {
     fn encode<W: io::Write>(&self, mut w: W) -> io::Result<()> {
         match self {
-            Symbol::Local(index) => {
+            Self::Local(index) => {
                 true.encode(&mut w)?;
                 index.encode(&mut w)?;
             }
-            Symbol::NonLocal(name) => {
+            Self::NonLocal(name) => {
                 false.encode(&mut w)?;
                 name.encode(&mut w)?;
             }
@@ -368,9 +368,9 @@ impl Decode for Symbol {
     fn decode<R: io::Read>(mut r: R) -> io::Result<Self> {
         let is_local = bool::decode(&mut r)?;
         if is_local {
-            Ok(Symbol::Local(SymbolIndex::decode(r)?))
+            Ok(Self::Local(SymbolIndex::decode(r)?))
         } else {
-            Ok(Symbol::NonLocal(SymbolName::decode(r)?))
+            Ok(Self::NonLocal(SymbolName::decode(r)?))
         }
     }
 }

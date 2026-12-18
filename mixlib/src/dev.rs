@@ -137,11 +137,11 @@ pub enum DeviceUnit {
 
 impl DeviceUnit {
     /// Lowest valid unit number ([`Tape0`](DeviceUnit::Tape0), unit 0).
-    pub const MIN: DeviceUnit = DeviceUnit::Tape0;
+    pub const MIN: Self = Self::Tape0;
 
     /// Highest valid unit number ([`PaperTape`](DeviceUnit::PaperTape), unit
     /// 20).
-    pub const MAX: DeviceUnit = DeviceUnit::PaperTape;
+    pub const MAX: Self = Self::PaperTape;
 
     pub const fn to_usize(self) -> usize {
         self as usize
@@ -149,10 +149,10 @@ impl DeviceUnit {
 
     /// Converts a unit number to a [`DeviceUnit`], or `None` if `value` is
     /// greater than [`DeviceUnit::MAX`].
-    pub const fn from_usize(value: usize) -> Option<DeviceUnit> {
-        if value <= DeviceUnit::MAX as usize {
+    pub const fn from_usize(value: usize) -> Option<Self> {
+        if value <= Self::MAX as usize {
             // SAFETY: Just ensured `value` is a valid device unit.
-            Some(unsafe { DeviceUnit::from_usize_unchecked(value) })
+            Some(unsafe { Self::from_usize_unchecked(value) })
         } else {
             None
         }
@@ -163,8 +163,8 @@ impl DeviceUnit {
     /// # Safety
     ///
     /// `value` must be at most [`DeviceUnit::MAX`] as a `usize`.
-    pub const unsafe fn from_usize_unchecked(value: usize) -> DeviceUnit {
-        debug_assert!(value <= DeviceUnit::MAX as usize);
+    pub const unsafe fn from_usize_unchecked(value: usize) -> Self {
+        debug_assert!(value <= Self::MAX as usize);
 
         // SAFETY: `value` being valid is a precondition.
         unsafe { mem::transmute(value as u8) }
@@ -205,13 +205,13 @@ impl DeviceUnit {
 
 impl From<DeviceUnit> for usize {
     fn from(value: DeviceUnit) -> Self {
-        value as usize
+        value as Self
     }
 }
 
 impl From<DeviceUnit> for Byte {
     fn from(value: DeviceUnit) -> Self {
-        Byte::from_u8(value as u8).unwrap()
+        Self::from_u8(value as u8).unwrap()
     }
 }
 
@@ -219,7 +219,7 @@ impl TryFrom<usize> for DeviceUnit {
     type Error = InvalidDeviceUnitError;
 
     fn try_from(value: usize) -> std::result::Result<Self, Self::Error> {
-        DeviceUnit::from_usize(value).ok_or(InvalidDeviceUnitError(()))
+        Self::from_usize(value).ok_or(InvalidDeviceUnitError(()))
     }
 }
 
@@ -227,7 +227,7 @@ impl TryFrom<Byte> for DeviceUnit {
     type Error = InvalidDeviceUnitError;
 
     fn try_from(value: Byte) -> std::result::Result<Self, Self::Error> {
-        DeviceUnit::try_from(usize::from(value))
+        Self::try_from(usize::from(value))
     }
 }
 
@@ -335,7 +335,7 @@ pub struct InvalidOutputCharError {
 
 impl From<InvalidOutputCharError> for io::Error {
     fn from(value: InvalidOutputCharError) -> Self {
-        io::Error::other(value)
+        Self::other(value)
     }
 }
 
@@ -393,7 +393,7 @@ pub struct InvalidInputCharError {
 
 impl From<InvalidInputCharError> for io::Error {
     fn from(value: InvalidInputCharError) -> Self {
-        io::Error::other(value)
+        Self::other(value)
     }
 }
 

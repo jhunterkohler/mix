@@ -183,7 +183,7 @@ impl From<Instruction> for Word {
         let c = Byte::from(value.opcode());
         let bytes = [a1, a2, i, f, c];
 
-        Word::from_sign_bytes(sign, bytes)
+        Self::from_sign_bytes(sign, bytes)
     }
 }
 
