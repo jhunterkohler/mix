@@ -91,8 +91,8 @@ impl Document {
         self.version
     }
 
-    pub async fn get_diagnostics(&self) -> Vec<lsp::Diagnostic> {
-        self.get_or_init_diagnostics().await.lsp_diagnostics().collect()
+    pub async fn get_diagnostics(&self, related_information: bool) -> Vec<lsp::Diagnostic> {
+        self.get_or_init_diagnostics().await.lsp_diagnostics(related_information)
     }
 
     pub async fn get_references(
@@ -210,9 +210,12 @@ impl Document {
         self.diagnostics
             .get_or_init(async || {
                 DocumentDiagnostics::new(
+                    &self.uri,
+                    &self.text,
                     &self.offsets,
                     self.get_or_init_parse().await,
                     self.get_or_init_assemble().await,
+                    self.get_or_init_symbol_db().await,
                 )
             })
             .await

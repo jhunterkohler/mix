@@ -40,6 +40,24 @@ impl Backend {
         self.settings.read().map_or_default(|settings| settings.clone())
     }
 
+    /// Publishes the current diagnostics of the open document `uri`.
+    async fn publish_diagnostics(&self, uri: lsp::Uri) {
+        let related_information = self.features().related_information;
+
+        // Computing diagnostics never waits on anything but the CPU, so holding the guard is fine.
+        // It also keeps the results cached on the stored document for later requests.
+        let published = match self.documents.get(&uri) {
+            Some(document) => {
+                Some((document.get_diagnostics(related_information).await, document.version()))
+            }
+            None => None,
+        };
+
+        if let Some((diagnostics, version)) = published {
+            self.client.publish_diagnostics(uri, diagnostics, Some(version)).await;
+        }
+    }
+
     fn set_settings(&self, new: Settings) {
         if let Ok(mut settings) = self.settings.write() {
             *settings = new;
@@ -161,27 +179,41 @@ impl LanguageServer for Backend {
         };
 
         if let Some(old_version) = replaced {
-            self.log(LogEvent::DidOpenDocumentRepeat { uri, new_version: version, old_version })
-                .await;
+            self.log(LogEvent::DidOpenDocumentRepeat {
+                uri: uri.clone(),
+                new_version: version,
+                old_version,
+            })
+            .await;
         }
+
+        self.publish_diagnostics(uri).await;
     }
 
     async fn did_change(&self, params: lsp::DidChangeTextDocumentParams) {
         let lsp::VersionedTextDocumentIdentifier { uri, version } = params.text_document;
 
         // Mutable reference is exclusive. Likely guarantees server order consistency in general.
-        if let Some(mut mut_docref) = self.documents.get_mut(&uri) {
+        // It must be released before anything awaits.
+        let outcome = self.documents.get_mut(&uri).map(|mut mut_docref| {
             let current_version = mut_docref.version();
+
             if current_version < version {
                 mut_docref.update(version, params.content_changes);
+                Ok(())
             } else {
+                Err(current_version)
+            }
+        });
+
+        match outcome {
+            Some(Ok(())) => self.publish_diagnostics(uri).await,
+            Some(Err(current_version)) => {
                 let msg =
                     LogEvent::DidChangeOutdated { uri, current_version, update_version: version };
                 self.log(msg).await;
             }
-        } else {
-            let msg = LogEvent::DidChangeUnopened { uri };
-            self.log(msg).await;
+            None => self.log(LogEvent::DidChangeUnopened { uri }).await,
         }
     }
 
@@ -200,11 +232,8 @@ impl LanguageServer for Backend {
     async fn did_save(&self, params: lsp::DidSaveTextDocumentParams) {
         let lsp::TextDocumentIdentifier { uri } = params.text_document;
 
-        if let Some(document) = self.documents.get(&uri) {
-            // Publish new diagnostics.
-            let diagnostics = document.get_diagnostics().await;
-            let version = Some(document.version());
-            self.client.publish_diagnostics(uri, diagnostics, version).await;
+        if self.documents.contains_key(&uri) {
+            self.publish_diagnostics(uri).await;
         } else {
             self.log(LogEvent::DidSaveUnopened { uri }).await;
         }
