@@ -3,18 +3,15 @@ use std::collections::HashMap;
 use dashmap::{DashMap, Entry};
 use tower_lsp_server::jsonrpc::Result;
 use tower_lsp_server::ls_types::{
-    CompletionOptions, CompletionParams, CompletionResponse,
-    DidChangeTextDocumentParams, DidCloseTextDocumentParams,
-    DidOpenTextDocumentParams, DidSaveTextDocumentParams,
-    DocumentFormattingParams, DocumentHighlight, DocumentHighlightParams,
-    DocumentSymbolParams, DocumentSymbolResponse, GotoDefinitionParams,
-    GotoDefinitionResponse, Hover, HoverParams, HoverProviderCapability,
-    InitializeParams, InitializeResult, Location, OneOf, PositionEncodingKind,
-    PrepareRenameResponse, ReferenceContext, ReferenceParams, RenameOptions,
-    RenameParams, SaveOptions, ServerCapabilities, ServerInfo,
-    TextDocumentIdentifier, TextDocumentItem, TextDocumentPositionParams,
-    TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions,
-    TextDocumentSyncSaveOptions, TextEdit, Uri,
+    CompletionOptions, CompletionParams, CompletionResponse, DidChangeTextDocumentParams,
+    DidCloseTextDocumentParams, DidOpenTextDocumentParams, DidSaveTextDocumentParams,
+    DocumentFormattingParams, DocumentHighlight, DocumentHighlightParams, DocumentSymbolParams,
+    DocumentSymbolResponse, GotoDefinitionParams, GotoDefinitionResponse, Hover, HoverParams,
+    HoverProviderCapability, InitializeParams, InitializeResult, Location, OneOf,
+    PositionEncodingKind, PrepareRenameResponse, ReferenceContext, ReferenceParams, RenameOptions,
+    RenameParams, SaveOptions, ServerCapabilities, ServerInfo, TextDocumentIdentifier,
+    TextDocumentItem, TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind,
+    TextDocumentSyncOptions, TextDocumentSyncSaveOptions, TextEdit, Uri,
     VersionedTextDocumentIdentifier, WorkspaceEdit,
 };
 use tower_lsp_server::{Client, LanguageServer};
@@ -40,10 +37,7 @@ impl Backend {
 }
 
 impl LanguageServer for Backend {
-    async fn initialize(
-        &self,
-        _params: InitializeParams,
-    ) -> Result<InitializeResult> {
+    async fn initialize(&self, _params: InitializeParams) -> Result<InitializeResult> {
         Ok(InitializeResult {
             capabilities: ServerCapabilities {
                 position_encoding: Some(PositionEncodingKind::UTF16),
@@ -51,9 +45,9 @@ impl LanguageServer for Backend {
                     TextDocumentSyncOptions {
                         change: Some(TextDocumentSyncKind::FULL),
                         open_close: Some(true),
-                        save: Some(TextDocumentSyncSaveOptions::SaveOptions(
-                            SaveOptions { include_text: Some(false) },
-                        )),
+                        save: Some(TextDocumentSyncSaveOptions::SaveOptions(SaveOptions {
+                            include_text: Some(false),
+                        })),
                         ..Default::default()
                     },
                 )),
@@ -67,9 +61,7 @@ impl LanguageServer for Backend {
                     work_done_progress_options: Default::default(),
                 })),
                 hover_provider: Some(HoverProviderCapability::Simple(true)),
-                completion_provider: Some(CompletionOptions {
-                    ..Default::default()
-                }),
+                completion_provider: Some(CompletionOptions { ..Default::default() }),
                 ..Default::default()
             },
             server_info: Some(ServerInfo {
@@ -86,16 +78,11 @@ impl LanguageServer for Backend {
     }
 
     async fn did_open(&self, params: DidOpenTextDocumentParams) {
-        let TextDocumentItem { uri, language_id, version, text } =
-            params.text_document;
+        let TextDocumentItem { uri, language_id, version, text } = params.text_document;
 
         if language_id != MIXAL_LANGUAGE_ID {
             //  Log warning, but ultimately ignore document.
-            let msg = LogEvent::DidOpenUnknownLanguageId {
-                language_id,
-                uri,
-                version,
-            };
+            let msg = LogEvent::DidOpenUnknownLanguageId { language_id, uri, version };
             return self.log(msg).await;
         }
 
@@ -118,8 +105,7 @@ impl LanguageServer for Backend {
     }
 
     async fn did_change(&self, params: DidChangeTextDocumentParams) {
-        let VersionedTextDocumentIdentifier { uri, version } =
-            params.text_document;
+        let VersionedTextDocumentIdentifier { uri, version } = params.text_document;
 
         // Mutable reference is exclusive. Likely guarantees server order
         // consistency in general.
@@ -128,11 +114,8 @@ impl LanguageServer for Backend {
             if current_version < version {
                 mut_docref.update(version, params.content_changes);
             } else {
-                let msg = LogEvent::DidChangeOutdated {
-                    uri,
-                    current_version,
-                    update_version: version,
-                };
+                let msg =
+                    LogEvent::DidChangeOutdated { uri, current_version, update_version: version };
                 self.log(msg).await;
             }
         } else {
@@ -170,10 +153,8 @@ impl LanguageServer for Backend {
         &self,
         params: GotoDefinitionParams,
     ) -> Result<Option<GotoDefinitionResponse>> {
-        let TextDocumentPositionParams { position, .. } =
-            params.text_document_position_params;
-        let TextDocumentIdentifier { uri } =
-            params.text_document_position_params.text_document;
+        let TextDocumentPositionParams { position, .. } = params.text_document_position_params;
+        let TextDocumentIdentifier { uri } = params.text_document_position_params.text_document;
 
         if let Some(document) = self.documents.get(&uri) {
             let definitions: Vec<_> = document
@@ -190,14 +171,9 @@ impl LanguageServer for Backend {
         }
     }
 
-    async fn references(
-        &self,
-        params: ReferenceParams,
-    ) -> Result<Option<Vec<Location>>> {
-        let TextDocumentPositionParams { position, .. } =
-            params.text_document_position;
-        let TextDocumentIdentifier { uri } =
-            params.text_document_position.text_document;
+    async fn references(&self, params: ReferenceParams) -> Result<Option<Vec<Location>>> {
+        let TextDocumentPositionParams { position, .. } = params.text_document_position;
+        let TextDocumentIdentifier { uri } = params.text_document_position.text_document;
         let ReferenceContext { include_declaration } = params.context;
 
         if let Some(document) = self.documents.get(&uri) {
@@ -247,10 +223,7 @@ impl LanguageServer for Backend {
         }
     }
 
-    async fn formatting(
-        &self,
-        params: DocumentFormattingParams,
-    ) -> Result<Option<Vec<TextEdit>>> {
+    async fn formatting(&self, params: DocumentFormattingParams) -> Result<Option<Vec<TextEdit>>> {
         let TextDocumentIdentifier { uri } = params.text_document;
 
         if let Some(document) = self.documents.get(&uri) {
@@ -270,23 +243,16 @@ impl LanguageServer for Backend {
         let TextDocumentIdentifier { uri } = text_document;
 
         if let Some(document) = self.documents.get(&uri) {
-            Ok(document
-                .get_prepare_rename(position)
-                .await
-                .map(PrepareRenameResponse::Range))
+            Ok(document.get_prepare_rename(position).await.map(PrepareRenameResponse::Range))
         } else {
             self.log(LogEvent::PrepareRenameUnopened { uri }).await;
             Ok(None)
         }
     }
 
-    async fn rename(
-        &self,
-        params: RenameParams,
-    ) -> Result<Option<WorkspaceEdit>> {
+    async fn rename(&self, params: RenameParams) -> Result<Option<WorkspaceEdit>> {
         let RenameParams { new_name, .. } = params;
-        let TextDocumentPositionParams { text_document, position } =
-            params.text_document_position;
+        let TextDocumentPositionParams { text_document, position } = params.text_document_position;
         let TextDocumentIdentifier { uri } = text_document;
 
         if let Some(document) = self.documents.get(&uri) {
@@ -300,8 +266,7 @@ impl LanguageServer for Backend {
             let mut changes = HashMap::with_capacity(1);
             changes.insert(uri, edits);
 
-            let workspace_edit =
-                WorkspaceEdit { changes: Some(changes), ..Default::default() };
+            let workspace_edit = WorkspaceEdit { changes: Some(changes), ..Default::default() };
 
             Ok(Some(workspace_edit))
         } else {
@@ -323,13 +288,9 @@ impl LanguageServer for Backend {
         }
     }
 
-    async fn completion(
-        &self,
-        params: CompletionParams,
-    ) -> Result<Option<CompletionResponse>> {
+    async fn completion(&self, params: CompletionParams) -> Result<Option<CompletionResponse>> {
         let CompletionParams { text_document_position, .. } = params;
-        let TextDocumentPositionParams { text_document, position } =
-            text_document_position;
+        let TextDocumentPositionParams { text_document, position } = text_document_position;
         let TextDocumentIdentifier { uri } = text_document;
 
         if let Some(document) = self.documents.get(&uri) {

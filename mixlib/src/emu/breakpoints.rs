@@ -143,9 +143,9 @@ impl BreakpointDataMap {
     }
 
     fn can_activate(&mut self, id: BreakpointId, machine: &Machine) -> bool {
-        self.inner.get(&id).is_some_and(|data| {
-            data.is_enabled && data.condition.should_break(machine)
-        })
+        self.inner
+            .get(&id)
+            .is_some_and(|data| data.is_enabled && data.condition.should_break(machine))
     }
 }
 
@@ -249,10 +249,7 @@ impl BreakpointManager {
         self.needs_tracking_update = false;
     }
 
-    pub fn get_breakpoint(
-        &self,
-        id: BreakpointId,
-    ) -> Option<BreakpointRef<'_>> {
+    pub fn get_breakpoint(&self, id: BreakpointId) -> Option<BreakpointRef<'_>> {
         self.breakpoints.get(id)
     }
 
@@ -260,12 +257,8 @@ impl BreakpointManager {
         self.breakpoints.iter()
     }
 
-    pub fn active_breakpoints(
-        &self,
-    ) -> impl Iterator<Item = BreakpointRef<'_>> {
-        self.active_breakpoints
-            .iter()
-            .map(|id| self.get_breakpoint(*id).unwrap())
+    pub fn active_breakpoints(&self) -> impl Iterator<Item = BreakpointRef<'_>> {
+        self.active_breakpoints.iter().map(|id| self.get_breakpoint(*id).unwrap())
     }
 
     pub fn set_is_enabled(&mut self, id: BreakpointId, new_value: bool) {
@@ -275,10 +268,7 @@ impl BreakpointManager {
     pub fn bump_active_breakpoints(&mut self) {
         if !self.active_breakpoints.is_empty() {
             self.prev_active_breakpoints.clear();
-            mem::swap(
-                &mut self.active_breakpoints,
-                &mut self.prev_active_breakpoints,
-            );
+            mem::swap(&mut self.active_breakpoints, &mut self.prev_active_breakpoints);
         }
     }
 
@@ -300,8 +290,7 @@ impl BreakpointManager {
                 }
                 BreakpointKind::SourceLocation { line } => {
                     if let Some(&location) = self.source_map.get(line) {
-                        self.location_tracking
-                            .insert(location.into(), bp.id());
+                        self.location_tracking.insert(location.into(), bp.id());
                     }
                 }
                 BreakpointKind::MemLoad { address } => {
@@ -354,11 +343,9 @@ impl BreakpointManager {
     define_track_fn!(track_io_control, DeviceUnit, io_control_tracking);
 
     pub fn track_location(&mut self, machine: &Machine, value: Short) {
-        self.active_breakpoints.extend(
-            self.location_tracking.get(&value).filter(|id| {
-                !self.prev_active_breakpoints.contains(id)
-                    && self.breakpoints.can_activate(*id, machine)
-            }),
-        );
+        self.active_breakpoints.extend(self.location_tracking.get(&value).filter(|id| {
+            !self.prev_active_breakpoints.contains(id)
+                && self.breakpoints.can_activate(*id, machine)
+        }));
     }
 }

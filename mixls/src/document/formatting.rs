@@ -40,10 +40,7 @@ impl DocumentFormatting {
                     let start = offsets.offset_to_position(offset).unwrap();
                     let range = lsp::Range::new(start, start);
 
-                    edits.push(lsp::TextEdit {
-                        range,
-                        new_text: part.to_string(),
-                    })
+                    edits.push(lsp::TextEdit { range, new_text: part.to_string() })
                 }
             }
         }

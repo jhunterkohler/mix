@@ -27,13 +27,10 @@ impl Config {
         let base_path_abs = get_cwd()?;
         let source = read_source_file(&cli.file)?;
         let source_path_abs = get_full_source_path(&cli.file)?;
-        let source_path_rel =
-            diff_paths(&source_path_abs, &base_path_abs).unwrap();
+        let source_path_rel = diff_paths(&source_path_abs, &base_path_abs).unwrap();
         let source_path_str = source_path_rel.to_string_lossy().into_owned();
-        let output_path = cli
-            .output
-            .clone()
-            .unwrap_or_else(|| source_path_rel.with_extension("mix"));
+        let output_path =
+            cli.output.clone().unwrap_or_else(|| source_path_rel.with_extension("mix"));
         let renderer = match cli.colors {
             ColorChoice::Auto => {
                 if stdout().is_terminal() {
@@ -69,14 +66,12 @@ fn get_cwd() -> anyhow::Result<PathBuf> {
 
 fn read_source_file<P: AsRef<Path>>(path: P) -> anyhow::Result<String> {
     let path = path.as_ref();
-    fs::read_to_string(path).with_context(|| {
-        format!("Failed to read source file '{}'.", path.display())
-    })
+    fs::read_to_string(path)
+        .with_context(|| format!("Failed to read source file '{}'.", path.display()))
 }
 
 fn get_full_source_path<P: AsRef<Path>>(path: P) -> anyhow::Result<PathBuf> {
     let path = path.as_ref();
-    path.canonicalize().with_context(|| {
-        format!("Failed to get full source path for '{}'.", path.display())
-    })
+    path.canonicalize()
+        .with_context(|| format!("Failed to get full source path for '{}'.", path.display()))
 }

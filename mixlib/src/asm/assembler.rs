@@ -10,9 +10,8 @@ use thiserror::Error;
 
 use crate::asm::{Instruction, InstructionIndex, Op};
 use crate::ast::{
-    APart, APartKind, AlfString, Ast, AtomicExpr, AtomicExprKind, Expr,
-    ExprBinOp, FPart, FPartKind, IPart, IPartKind, Line, Loc, MixOpAddress,
-    OpAddressKind, WValue,
+    APart, APartKind, AlfString, Ast, AtomicExpr, AtomicExprKind, Expr, ExprBinOp, FPart,
+    FPartKind, IPart, IPartKind, Line, Loc, MixOpAddress, OpAddressKind, WValue,
 };
 use crate::mem::MemoryAddress;
 use crate::num::{Byte, FieldSpec, LocationCounter, Short, Sign, Word};
@@ -21,9 +20,8 @@ use crate::symbol::{Symbol, SymbolName};
 use crate::word;
 
 use super::{
-    AlfStringDebugInfo, ConstantDebugInfo, LiteralConstantDebugInfo,
-    LocationLiteralDebugInfo, Program, ProgramDebugInfo, ProgramSection,
-    SourceMapEntry, SymbolDebugInfo,
+    AlfStringDebugInfo, ConstantDebugInfo, LiteralConstantDebugInfo, LocationLiteralDebugInfo,
+    Program, ProgramDebugInfo, ProgramSection, SourceMapEntry, SymbolDebugInfo,
 };
 
 /// Enum storing the type of an error that can arise during assembly.
@@ -121,9 +119,7 @@ pub enum AssemblyErrorKind {
     },
     /// An operation required storing data while the assembler's location
     /// counter was not a valid memory address.
-    #[error(
-        "location counter is an invalid address with value {location_counter}"
-    )]
+    #[error("location counter is an invalid address with value {location_counter}")]
     LocationIsInvalidAddress {
         /// The current location counter in the assembly process.
         location_counter: LocationCounter,
@@ -260,8 +256,7 @@ fn hash_source(src: &str) -> u64 {
     // We must use a non-standard package, here `siphasher`, since
     // `std::hash::DefaultHasher` makes no guarantees about consistency of
     // outputs across releases.
-    let mut hasher =
-        SipHasher13::new_with_keys(0xb9f80d9b0b1aa9e3, 0x9bd2e4c0fd861e91);
+    let mut hasher = SipHasher13::new_with_keys(0xb9f80d9b0b1aa9e3, 0x9bd2e4c0fd861e91);
 
     // A way to ensure that ABI is broken intentionally for major versions.
     env!("CARGO_PKG_VERSION_MAJOR").hash(&mut hasher);
@@ -271,20 +266,13 @@ fn hash_source(src: &str) -> u64 {
 }
 
 impl<'a> Assembler<'a> {
-    fn new(
-        ast: &'a Ast,
-        source: &'a str,
-        source_path: Option<PathBuf>,
-    ) -> Self {
+    fn new(ast: &'a Ast, source: &'a str, source_path: Option<PathBuf>) -> Self {
         Self {
             ast,
             source,
             source_path,
             source_map: FxHashMap::default(),
-            sections: vec![ProgramSection {
-                address: MemoryAddress::default(),
-                data: Vec::new(),
-            }],
+            sections: vec![ProgramSection { address: MemoryAddress::default(), data: Vec::new() }],
             entry_point: Option::default(),
             inactive_symbols: Vec::default(),
             active_symbols: FxHashMap::default(),
@@ -329,9 +317,8 @@ impl<'a> Assembler<'a> {
     /// Add an `LocationIsInvalidAddress` error.
     fn err_location_is_invalid_address(&mut self, line: &Line) {
         let span = line.span();
-        let kind = AssemblyErrorKind::LocationIsInvalidAddress {
-            location_counter: self.location_counter,
-        };
+        let kind =
+            AssemblyErrorKind::LocationIsInvalidAddress { location_counter: self.location_counter };
 
         self.errors.push(AssemblyError { span, kind });
     }
@@ -344,32 +331,21 @@ impl<'a> Assembler<'a> {
         first_write: Span,
     ) {
         let span = line.span();
-        let kind =
-            AssemblyErrorKind::MultipleDataAtAddress { address, first_write };
+        let kind = AssemblyErrorKind::MultipleDataAtAddress { address, first_write };
 
         self.errors.push(AssemblyError { span, kind });
     }
 
     /// Add a `RedefinedSymbol` error.
-    fn err_redefined_symbol(
-        &mut self,
-        loc: &Loc,
-        name: SymbolName,
-        definition: Span,
-    ) {
+    fn err_redefined_symbol(&mut self, loc: &Loc, name: SymbolName, definition: Span) {
         let span = loc.span();
-        let kind =
-            AssemblyErrorKind::RedefinedNonLocalSymbol { definition, name };
+        let kind = AssemblyErrorKind::RedefinedNonLocalSymbol { definition, name };
 
         self.errors.push(AssemblyError { span, kind });
     }
 
     /// Add a `UndefinedSymbol` error.
-    fn err_undefined_symbol(
-        &mut self,
-        atomic_expr: &AtomicExpr,
-        symbol: Symbol,
-    ) {
+    fn err_undefined_symbol(&mut self, atomic_expr: &AtomicExpr, symbol: Symbol) {
         let span = atomic_expr.span();
         let kind = AssemblyErrorKind::UndefinedSymbol { symbol };
 
@@ -377,11 +353,7 @@ impl<'a> Assembler<'a> {
     }
 
     /// Add a `NumberOutOfRange` error.
-    fn err_number_out_of_range(
-        &mut self,
-        atomic_expr: &AtomicExpr,
-        number: u64,
-    ) {
+    fn err_number_out_of_range(&mut self, atomic_expr: &AtomicExpr, number: u64) {
         let span = atomic_expr.span();
         let kind = AssemblyErrorKind::NumberOutOfRange { number };
 
@@ -397,12 +369,7 @@ impl<'a> Assembler<'a> {
     }
 
     /// Add a `DivisionOverflow` error.
-    fn err_division_overflow(
-        &mut self,
-        span: Span,
-        dividend: Word,
-        divisor: Word,
-    ) {
+    fn err_division_overflow(&mut self, span: Span, dividend: Word, divisor: Word) {
         let kind = AssemblyErrorKind::DivisionOverflow { dividend, divisor };
 
         self.errors.push(AssemblyError { span, kind });
@@ -491,9 +458,7 @@ impl<'a> Assembler<'a> {
             let mut symbols = self.inactive_symbols;
 
             symbols.extend(
-                self.active_symbols
-                    .into_iter()
-                    .map(|(symbol, info)| info.into_debug_info(symbol)),
+                self.active_symbols.into_iter().map(|(symbol, info)| info.into_debug_info(symbol)),
             );
 
             let line_index = LineIndex::new(self.source);
@@ -520,11 +485,8 @@ impl<'a> Assembler<'a> {
             }
         };
 
-        let sections = self
-            .sections
-            .into_iter()
-            .filter(|section| !section.data.is_empty())
-            .collect();
+        let sections =
+            self.sections.into_iter().filter(|section| !section.data.is_empty()).collect();
 
         Program { entry_point, sections, debug_info }
     }
@@ -552,8 +514,7 @@ impl<'a> Assembler<'a> {
         let field = self.eval_field(moa).unwrap_or(moa.op().default_field());
         let (sign, [a1, a2]) = address.to_sign_bytes();
         let opcode = moa.op().opcode().to_byte();
-        let mut raw_inst =
-            Word::from_sign_bytes(sign, [a1, a2, index.into(), field, opcode]);
+        let mut raw_inst = Word::from_sign_bytes(sign, [a1, a2, index.into(), field, opcode]);
 
         let literal_constant_val = match moa.a_part().kind() {
             APartKind::LiteralConstant(w_value) => {
@@ -585,8 +546,7 @@ impl<'a> Assembler<'a> {
                     let definition = moa.a_part().span();
                     let pos = data_info.pos;
                     let value = literal_constant_val.unwrap();
-                    let insert =
-                        LiteralConstantInsert { definition, value, pos };
+                    let insert = LiteralConstantInsert { definition, value, pos };
 
                     self.literal_constant_inserts.push(insert);
                 }
@@ -651,19 +611,15 @@ impl<'a> Assembler<'a> {
     /// Assemble the line given it uses the `END` operation.
     fn assemble_end(&mut self, line: &Line, w_value: &WValue) {
         // Calculate the entry point: the (4:5) of the w-value.
-        let [.., b4, b5] =
-            self.eval_w_value(w_value).unwrap_or_default().bytes();
+        let [.., b4, b5] = self.eval_w_value(w_value).unwrap_or_default().bytes();
 
-        let entry_word = Word::from_sign_bytes(
-            Sign::Plus,
-            [Byte::MIN, Byte::MIN, Byte::MIN, b4, b5],
-        );
+        let entry_word =
+            Word::from_sign_bytes(Sign::Plus, [Byte::MIN, Byte::MIN, Byte::MIN, b4, b5]);
 
-        let entry_point =
-            MemoryAddress::try_from(entry_word).unwrap_or_else(|_| {
-                self.err_invalid_entry_point(w_value, entry_word);
-                MemoryAddress::MIN
-            });
+        let entry_point = MemoryAddress::try_from(entry_word).unwrap_or_else(|_| {
+            self.err_invalid_entry_point(w_value, entry_word);
+            MemoryAddress::MIN
+        });
 
         self.entry_point = Some(entry_point);
 
@@ -671,8 +627,7 @@ impl<'a> Assembler<'a> {
         // done before insertions because existing future references may
         // refer to this symbol.
         if let Some(loc) = line.loc() {
-            let offset = self.literal_constant_inserts.len()
-                + self.future_ref_inserts.len()
+            let offset = self.literal_constant_inserts.len() + self.future_ref_inserts.len()
                 - self.future_ref_inserts.contains_key(&loc.symbol()) as usize;
 
             if let Some(value) = offset
@@ -690,15 +645,12 @@ impl<'a> Assembler<'a> {
         }
 
         // Short circuit errors during insertion.
-        let _ = self
-            .insert_future_refs(line)
-            .and_then(|()| self.insert_literal_constants(line));
+        let _ = self.insert_future_refs(line).and_then(|()| self.insert_literal_constants(line));
     }
 
     /// Set the address field of the insert position to value.
     fn fixup_insert(&mut self, pos: &DataPos, value: Word) {
-        let target =
-            &mut self.sections[pos.section_index].data[pos.section_offset];
+        let target = &mut self.sections[pos.section_index].data[pos.section_offset];
 
         *target = target.with_address(value);
     }
@@ -732,12 +684,7 @@ impl<'a> Assembler<'a> {
                 self.fixup_insert(&insert.pos, value);
             }
 
-            let debug_info = SymbolDebugInfo {
-                definition: None,
-                symbol,
-                references,
-                value,
-            };
+            let debug_info = SymbolDebugInfo { definition: None, symbol, references, value };
 
             self.inactive_symbols.push(debug_info);
         }
@@ -762,10 +709,7 @@ impl<'a> Assembler<'a> {
     }
 
     /// Evaluate an atomic expression.
-    fn eval_atomic_expr(
-        &mut self,
-        atomic_expr: &AtomicExpr,
-    ) -> Result<Word, ()> {
+    fn eval_atomic_expr(&mut self, atomic_expr: &AtomicExpr) -> Result<Word, ()> {
         match atomic_expr.kind() {
             AtomicExprKind::Location => {
                 self.location_literals.push(LocationLiteralDebugInfo {
@@ -796,10 +740,8 @@ impl<'a> Assembler<'a> {
     /// Evaluate an expression.
     fn eval_expr(&mut self, expr: &Expr) -> Result<Word, ()> {
         let mut error = false;
-        let mut value = self
-            .eval_atomic_expr(expr.head())
-            .inspect_err(|()| error = true)
-            .unwrap_or_default();
+        let mut value =
+            self.eval_atomic_expr(expr.head()).inspect_err(|()| error = true).unwrap_or_default();
 
         if expr.sign() == Some(Sign::Minus) {
             value = -value;
@@ -832,12 +774,10 @@ impl<'a> Assembler<'a> {
                     crate::num::machine::div(num_hi, value, rhs).0
                 }
                 ExprBinOp::HighDiv => {
-                    let (quot, _, overflow) =
-                        crate::num::machine::div(value, Word::POS_ZERO, rhs);
+                    let (quot, _, overflow) = crate::num::machine::div(value, Word::POS_ZERO, rhs);
 
                     if overflow {
-                        let span =
-                            expr.span().with_end(atomic_expr.span().end);
+                        let span = expr.span().with_end(atomic_expr.span().end);
 
                         self.err_division_overflow(span, value, rhs);
                         error = true;
@@ -861,10 +801,8 @@ impl<'a> Assembler<'a> {
         let mut value = Word::POS_ZERO;
 
         for (expr, f_part) in w_value.parts() {
-            let expr_value = self
-                .eval_expr(expr)
-                .inspect_err(|()| error = true)
-                .unwrap_or_default();
+            let expr_value =
+                self.eval_expr(expr).inspect_err(|()| error = true).unwrap_or_default();
 
             value = match f_part.kind() {
                 FPartKind::Empty => expr_value,
@@ -874,18 +812,13 @@ impl<'a> Assembler<'a> {
                         .inspect_err(|()| error = true)
                         .unwrap_or_default();
 
-                    Byte::try_from(f_part_val)
-                        .ok()
-                        .and_then(FieldSpec::from_byte)
-                        .map_or_else(
-                            || {
-                                self.err_field_out_of_range(
-                                    f_part, f_part_val,
-                                );
-                                Word::POS_ZERO
-                            },
-                            |spec| value.with_store(expr_value, spec),
-                        )
+                    Byte::try_from(f_part_val).ok().and_then(FieldSpec::from_byte).map_or_else(
+                        || {
+                            self.err_field_out_of_range(f_part, f_part_val);
+                            Word::POS_ZERO
+                        },
+                        |spec| value.with_store(expr_value, spec),
+                    )
                 }
             }
         }
@@ -897,15 +830,11 @@ impl<'a> Assembler<'a> {
     fn eval_address(&mut self, moa: &MixOpAddress) -> Result<Short, ()> {
         let value = self.eval_a_part(moa.a_part())?;
 
-        Short::try_from(value)
-            .map_err(|_| self.err_invalid_address(moa.a_part().span(), value))
+        Short::try_from(value).map_err(|_| self.err_invalid_address(moa.a_part().span(), value))
     }
 
     /// Evaluate the index of an instruction, checking its range.
-    fn eval_index(
-        &mut self,
-        moa: &MixOpAddress,
-    ) -> Result<InstructionIndex, ()> {
+    fn eval_index(&mut self, moa: &MixOpAddress) -> Result<InstructionIndex, ()> {
         let value = self.eval_i_part(moa.i_part())?;
 
         Byte::try_from(value)
@@ -939,11 +868,7 @@ impl<'a> Assembler<'a> {
     }
 
     /// Evaluate an F-part, which is `default` when empty.
-    fn eval_f_part(
-        &mut self,
-        f_part: &FPart,
-        default: Word,
-    ) -> Result<Word, ()> {
+    fn eval_f_part(&mut self, f_part: &FPart, default: Word) -> Result<Word, ()> {
         match f_part.kind() {
             FPartKind::Empty => Ok(default),
             FPartKind::Expr(expr) => self.eval_expr(expr),
@@ -978,10 +903,7 @@ impl<'a> Assembler<'a> {
         let section_index = self.sections.len() - 1;
         let section_offset = self.sections.last_mut().unwrap().data.len() - 1;
 
-        Ok(DataInfo {
-            address,
-            pos: DataPos { section_index, section_offset },
-        })
+        Ok(DataInfo { address, pos: DataPos { section_index, section_offset } })
     }
 
     /// Gets the next memory address represented by the current section if
@@ -1002,11 +924,8 @@ impl<'a> Assembler<'a> {
     fn define_symbol(&mut self, loc: &Loc, value: Word) {
         let symbol = loc.symbol();
         // Make symbol info for insertion into table.
-        let make_info = || ActiveSymbolInfo {
-            definition: loc.span(),
-            value,
-            references: Vec::new(),
-        };
+        let make_info =
+            || ActiveSymbolInfo { definition: loc.span(), value, references: Vec::new() };
 
         // Get reference to the inserted active symbol info.
         let active = match self.active_symbols.entry(symbol) {
@@ -1019,9 +938,7 @@ impl<'a> Assembler<'a> {
                 }
 
                 // Store old symbol information while inserting new.
-                self.inactive_symbols.push(
-                    occupied.insert(make_info()).into_debug_info(symbol),
-                );
+                self.inactive_symbols.push(occupied.insert(make_info()).into_debug_info(symbol));
                 occupied.into_mut()
             }
         };
@@ -1078,11 +995,8 @@ mod tests {
     }
 
     fn make_word(value: i32) -> Word {
-        Word::from_sign_u32(
-            if value >= 0 { Sign::Plus } else { Sign::Minus },
-            value.unsigned_abs(),
-        )
-        .unwrap()
+        Word::from_sign_u32(if value >= 0 { Sign::Plus } else { Sign::Minus }, value.unsigned_abs())
+            .unwrap()
     }
 
     #[test]
@@ -1141,10 +1055,7 @@ mod tests {
                 assemble(&ast, src, None),
                 Err(vec![AssemblyError {
                     span,
-                    kind: AssemblyErrorKind::InvalidField {
-                        op: Op::ADD,
-                        value
-                    }
+                    kind: AssemblyErrorKind::InvalidField { op: Op::ADD, value }
                 }])
             );
         }
@@ -1159,9 +1070,7 @@ mod tests {
             assemble(&ast, src, None),
             Err(vec![AssemblyError {
                 span: Span::from(7..8),
-                kind: AssemblyErrorKind::UndefinedSymbol {
-                    symbol: make_nonlocal("L")
-                }
+                kind: AssemblyErrorKind::UndefinedSymbol { symbol: make_nonlocal("L") }
             }])
         );
     }
@@ -1175,9 +1084,7 @@ mod tests {
             assemble(&ast, src, None),
             Err(vec![AssemblyError {
                 span: Span::from(5..15),
-                kind: AssemblyErrorKind::NumberOutOfRange {
-                    number: 9999999999
-                }
+                kind: AssemblyErrorKind::NumberOutOfRange { number: 9999999999 }
             }])
         );
     }
@@ -1191,9 +1098,7 @@ mod tests {
             assemble(&ast, src, None),
             Err(vec![AssemblyError {
                 span: Span::from(7..10),
-                kind: AssemblyErrorKind::FieldOutOfRange {
-                    value: make_word(7)
-                }
+                kind: AssemblyErrorKind::FieldOutOfRange { value: make_word(7) }
             }])
         );
     }
@@ -1258,9 +1163,7 @@ mod tests {
             assemble(&ast, src, None),
             Err(vec![AssemblyError {
                 span: Span::from(6..12),
-                kind: AssemblyErrorKind::InvalidLocation {
-                    value: make_word(100000)
-                }
+                kind: AssemblyErrorKind::InvalidLocation { value: make_word(100000) }
             }])
         );
     }
@@ -1274,9 +1177,7 @@ mod tests {
             assemble(&ast, src, None),
             Err(vec![AssemblyError {
                 span: Span::from(5..9),
-                kind: AssemblyErrorKind::InvalidEntryPoint {
-                    value: make_word(4001)
-                }
+                kind: AssemblyErrorKind::InvalidEntryPoint { value: make_word(4001) }
             },])
         );
     }
@@ -1322,10 +1223,7 @@ mod tests {
 
         assert_eq!(
             program.sections,
-            vec![ProgramSection {
-                address: MemoryAddress::MIN,
-                data: vec![word]
-            }]
+            vec![ProgramSection { address: MemoryAddress::MIN, data: vec![word] }]
         );
     }
 
@@ -1342,10 +1240,7 @@ mod tests {
 
         assert_eq!(
             program.sections,
-            vec![ProgramSection {
-                address: MemoryAddress::MIN,
-                data: vec![word0, word1, word2]
-            }]
+            vec![ProgramSection { address: MemoryAddress::MIN, data: vec![word0, word1, word2] }]
         );
 
         assert_eq!(
@@ -1369,10 +1264,7 @@ mod tests {
 
         assert_eq!(
             program.sections,
-            vec![ProgramSection {
-                address: MemoryAddress::MIN,
-                data: vec![word0]
-            }]
+            vec![ProgramSection { address: MemoryAddress::MIN, data: vec![word0] }]
         );
 
         assert_eq!(
@@ -1452,8 +1344,7 @@ mod tests {
         let ast = Ast::from_str(src).unwrap();
         let program = assemble(&ast, src, None).unwrap();
         let [w1, w2, w3, w4] = [1, 2, 3, 4].map(make_word);
-        let [m1000, m2000] =
-            [1000, 2000].map(|v| MemoryAddress::try_from(v).unwrap());
+        let [m1000, m2000] = [1000, 2000].map(|v| MemoryAddress::try_from(v).unwrap());
 
         assert_eq!(
             program.sections,
@@ -1472,18 +1363,11 @@ mod tests {
         let address = MemoryAddress::try_from(1000).unwrap();
         let value = make_word(123);
 
-        assert_eq!(
-            program.sections,
-            vec![ProgramSection { address, data: vec![value] }]
-        );
+        assert_eq!(program.sections, vec![ProgramSection { address, data: vec![value] }]);
 
         assert_eq!(
             program.debug_info.constants,
-            vec![ConstantDebugInfo {
-                definition: Span::from(16..19),
-                address,
-                value
-            }]
+            vec![ConstantDebugInfo { definition: Span::from(16..19), address, value }]
         );
     }
 
@@ -1497,18 +1381,11 @@ mod tests {
         let value = Word::from_sign_bytes(Sign::Plus, bytes);
         let chars = bytes.map(|b| Char::try_from(b).unwrap());
 
-        assert_eq!(
-            program.sections,
-            vec![ProgramSection { address, data: vec![value] }]
-        );
+        assert_eq!(program.sections, vec![ProgramSection { address, data: vec![value] }]);
 
         assert_eq!(
             program.debug_info.strings,
-            vec![AlfStringDebugInfo {
-                address,
-                definition: Span::from(16..23),
-                chars
-            }]
+            vec![AlfStringDebugInfo { address, definition: Span::from(16..23), chars }]
         );
     }
 
@@ -1609,12 +1486,8 @@ mod tests {
             let ast = Ast::from_str(&src).unwrap();
             let program = assemble(&ast, &src, None).unwrap();
             let value = make_word(value);
-            let symbol_values: Vec<_> = program
-                .debug_info
-                .symbols
-                .iter()
-                .map(|info| info.value)
-                .collect();
+            let symbol_values: Vec<_> =
+                program.debug_info.symbols.iter().map(|info| info.value).collect();
 
             assert_eq!(symbol_values, vec![value]);
         }
@@ -1712,11 +1585,8 @@ mod tests {
         let src = include_str!("primes.mixal");
         let ast = Ast::from_str(src).unwrap();
         let program = assemble(&ast, src, None).unwrap();
-        let code = program
-            .sections
-            .iter()
-            .find(|section| section.address.to_usize() == 3000)
-            .unwrap();
+        let code =
+            program.sections.iter().find(|section| section.address.to_usize() == 3000).unwrap();
         let actual: Vec<_> = code
             .data
             .iter()
@@ -1760,11 +1630,7 @@ mod tests {
     fn assemble_error_kinds(src: &str) -> Vec<AssemblyErrorKind> {
         let ast = Ast::from_str(src).unwrap();
 
-        assemble(&ast, src, None)
-            .unwrap_err()
-            .into_iter()
-            .map(|error| error.kind)
-            .collect()
+        assemble(&ast, src, None).unwrap_err().into_iter().map(|error| error.kind).collect()
     }
 
     #[test]
@@ -1803,13 +1669,8 @@ mod tests {
             assert_eq!(
                 assemble_error_kinds(&src),
                 [
-                    AssemblyErrorKind::InvalidIndex {
-                        value: make_word(index)
-                    },
-                    AssemblyErrorKind::InvalidField {
-                        op: Op::ADD,
-                        value: make_word(field)
-                    },
+                    AssemblyErrorKind::InvalidIndex { value: make_word(index) },
+                    AssemblyErrorKind::InvalidField { op: Op::ADD, value: make_word(field) },
                 ],
                 "{src}"
             );
@@ -1843,11 +1704,7 @@ mod tests {
             (" LDA -4096\n END 0", Span::from(5..10), -4096),
             (" LDA 5000,1(5)\n END 0", Span::from(5..9), 5000),
             ("B EQU 5000\n LDA B\n END 0", Span::from(16..17), 5000),
-            (
-                " ORIG 4000\n ORIG *+1\n ORIG 0\n LDA *+4096\n END 0",
-                Span::from(34..40),
-                4096,
-            ),
+            (" ORIG 4000\n ORIG *+1\n ORIG 0\n LDA *+4096\n END 0", Span::from(34..40), 4096),
         ] {
             let ast = Ast::from_str(src).unwrap();
             let value = make_word(value);
@@ -1868,8 +1725,7 @@ mod tests {
         for value in [-4096, 4096, 5000] {
             let src = format!(" LDA B\n STA B\nB EQU {value}\n END 0");
             let ast = Ast::from_str(&src).unwrap();
-            let kind =
-                AssemblyErrorKind::InvalidAddress { value: make_word(value) };
+            let kind = AssemblyErrorKind::InvalidAddress { value: make_word(value) };
 
             assert_eq!(
                 assemble(&ast, &src, None),
@@ -1891,14 +1747,10 @@ mod tests {
     #[test]
     fn assemble_err_undefined_symbol_only() {
         // An unevaluated part must not also be reported as out of range.
-        for src in
-            [" LDA L+5000\n END 0", " LDA 0,L\n END 0", " HLT 0(L)\n END 0"]
-        {
+        for src in [" LDA L+5000\n END 0", " LDA 0,L\n END 0", " HLT 0(L)\n END 0"] {
             assert_eq!(
                 assemble_error_kinds(src),
-                [AssemblyErrorKind::UndefinedSymbol {
-                    symbol: make_nonlocal("L")
-                }],
+                [AssemblyErrorKind::UndefinedSymbol { symbol: make_nonlocal("L") }],
                 "{src}"
             );
         }
@@ -1926,10 +1778,7 @@ mod tests {
 
             assert_eq!(
                 assemble(&ast, src, None),
-                Err(vec![AssemblyError {
-                    span,
-                    kind: AssemblyErrorKind::DivisionByZero
-                }]),
+                Err(vec![AssemblyError { span, kind: AssemblyErrorKind::DivisionByZero }]),
                 "{src}"
             );
         }
@@ -1937,12 +1786,9 @@ mod tests {
 
     #[test]
     fn assemble_err_division_overflow() {
-        for (expr, dividend, divisor) in [
-            ("3//3", 3, 3),
-            ("7//3", 7, 3),
-            ("-7//3", -7, 3),
-            ("1+6//3", 7, 3),
-        ] {
+        for (expr, dividend, divisor) in
+            [("3//3", 3, 3), ("7//3", 7, 3), ("-7//3", -7, 3), ("1+6//3", 7, 3)]
+        {
             let src = format!(" CON {expr}\n END 0");
             let ast = Ast::from_str(&src).unwrap();
             let kind = AssemblyErrorKind::DivisionOverflow {
@@ -1952,10 +1798,7 @@ mod tests {
 
             assert_eq!(
                 assemble(&ast, &src, None),
-                Err(vec![AssemblyError {
-                    span: Span::from(5..5 + expr.len()),
-                    kind
-                }]),
+                Err(vec![AssemblyError { span: Span::from(5..5 + expr.len()), kind }]),
                 "{src}"
             );
         }
@@ -1965,14 +1808,10 @@ mod tests {
     fn assemble_err_division_not_repeated() {
         // The operands that follow an error are placeholders, so dividing
         // them must not give further errors.
-        for src in
-            [" CON 1/L\n END 0", " CON 1//L\n END 0", " CON L+5//2\n END 0"]
-        {
+        for src in [" CON 1/L\n END 0", " CON 1//L\n END 0", " CON L+5//2\n END 0"] {
             assert_eq!(
                 assemble_error_kinds(src),
-                [AssemblyErrorKind::UndefinedSymbol {
-                    symbol: make_nonlocal("L")
-                }],
+                [AssemblyErrorKind::UndefinedSymbol { symbol: make_nonlocal("L") }],
                 "{src}"
             );
         }
@@ -1985,13 +1824,9 @@ mod tests {
 
     #[test]
     fn assemble_ok_division() {
-        for (expr, value) in [
-            ("0/5", 0),
-            ("0//5", 0),
-            ("5/7", 0),
-            ("2//3", 715_827_882),
-            ("-1//2", -536_870_912),
-        ] {
+        for (expr, value) in
+            [("0/5", 0), ("0//5", 0), ("5/7", 0), ("2//3", 715_827_882), ("-1//2", -536_870_912)]
+        {
             let src = format!(" CON {expr}\n END 0");
             let ast = Ast::from_str(&src).unwrap();
             let program = assemble(&ast, &src, None).unwrap();
@@ -2047,8 +1882,7 @@ mod tests {
         let ast = Ast::from_str(src).unwrap();
         let program = assemble(&ast, src, None).unwrap();
         let symbols = &program.debug_info.symbols;
-        let end =
-            symbols.iter().find(|s| s.symbol == make_nonlocal("E")).unwrap();
+        let end = symbols.iter().find(|s| s.symbol == make_nonlocal("E")).unwrap();
 
         assert_eq!(end.value, make_word(1));
     }
@@ -2073,18 +1907,14 @@ mod tests {
 
             assert_eq!(
                 assemble_error_kinds(&src),
-                [AssemblyErrorKind::UndefinedSymbol {
-                    symbol: make_nonlocal("L")
-                }],
+                [AssemblyErrorKind::UndefinedSymbol { symbol: make_nonlocal("L") }],
                 "{src}"
             );
         }
 
         assert_eq!(
             assemble_error_kinds("L END L"),
-            [AssemblyErrorKind::UndefinedSymbol {
-                symbol: make_nonlocal("L")
-            }]
+            [AssemblyErrorKind::UndefinedSymbol { symbol: make_nonlocal("L") }]
         );
     }
 
@@ -2093,10 +1923,7 @@ mod tests {
         // The operand refers back to the first definition.
         let kinds = assemble_error_kinds("L CON 0\nL JMP L\n END 0");
 
-        assert!(matches!(
-            kinds[..],
-            [AssemblyErrorKind::RedefinedNonLocalSymbol { .. }]
-        ));
+        assert!(matches!(kinds[..], [AssemblyErrorKind::RedefinedNonLocalSymbol { .. }]));
     }
 
     #[test]
@@ -2157,11 +1984,7 @@ mod tests {
                         let program = assemble(&ast, &src, None).unwrap();
                         let data = program.sections[0].data[0];
 
-                        assert_eq!(
-                            Instruction::try_from(data),
-                            Ok(inst),
-                            "{src}"
-                        );
+                        assert_eq!(Instruction::try_from(data), Ok(inst), "{src}");
                     }
                     Err(_) => {
                         assert!(assemble(&ast, &src, None).is_err(), "{src}");
@@ -2191,44 +2014,23 @@ mod tests {
         vec![
             (NoEntryPoint, "no entry point, expected a `END` statement"),
             (CodeAfterEnd, "code after `END` statement is invalid"),
-            (
-                InvalidAddress { value: make_word(-5000) },
-                "address value -5000 is invalid",
-            ),
-            (
-                InvalidIndex { value: make_word(-7) },
-                "index value -7 is invalid",
-            ),
-            (
-                InvalidIndex { value: Word::NEG_ZERO },
-                "index value -0 is invalid",
-            ),
+            (InvalidAddress { value: make_word(-5000) }, "address value -5000 is invalid"),
+            (InvalidIndex { value: make_word(-7) }, "index value -7 is invalid"),
+            (InvalidIndex { value: Word::NEG_ZERO }, "index value -0 is invalid"),
             (
                 InvalidField { op: Op::ADD, value: make_word(7) },
                 "field value 7 is invalid for operation ADD",
             ),
-            (
-                UndefinedSymbol { symbol: make_local(3) },
-                "undefined local symbol 3",
-            ),
-            (
-                UndefinedSymbol { symbol: make_nonlocal("LOOP") },
-                "undefined nonlocal symbol LOOP",
-            ),
+            (UndefinedSymbol { symbol: make_local(3) }, "undefined local symbol 3"),
+            (UndefinedSymbol { symbol: make_nonlocal("LOOP") }, "undefined nonlocal symbol LOOP"),
             (
                 NumberOutOfRange { number: 9_999_999_999 },
                 "number out of range with value 9999999999",
             ),
-            (
-                FieldOutOfRange { value: make_word(46) },
-                "field out of range with value 46",
-            ),
+            (FieldOutOfRange { value: make_word(46) }, "field out of range with value 46"),
             (DivisionByZero, "division by zero"),
             (
-                DivisionOverflow {
-                    dividend: make_word(7),
-                    divisor: make_word(3),
-                },
+                DivisionOverflow { dividend: make_word(7), divisor: make_word(3) },
                 "quotient of 7//3 is out of range",
             ),
             (
@@ -2245,24 +2047,15 @@ mod tests {
                 },
                 "assembler tried to write multiple times to memory at 500",
             ),
-            (
-                InvalidLocation { value: make_word(-100_000) },
-                "invalid location -100000",
-            ),
-            (
-                InvalidEntryPoint { value: make_word(4001) },
-                "invalid entry point 4001",
-            ),
+            (InvalidLocation { value: make_word(-100_000) }, "invalid location -100000"),
+            (InvalidEntryPoint { value: make_word(4001) }, "invalid entry point 4001"),
             (
                 LocationIsInvalidAddress {
                     location_counter: LocationCounter::try_from(4002).unwrap(),
                 },
                 "location counter is an invalid address with value 4002",
             ),
-            (
-                LocationCounterOverflow,
-                "location counter overflowed during assembly",
-            ),
+            (LocationCounterOverflow, "location counter overflowed during assembly"),
         ]
     }
 

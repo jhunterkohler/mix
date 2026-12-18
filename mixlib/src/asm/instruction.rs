@@ -167,17 +167,12 @@ impl TryFrom<Word> for Instruction {
         let (sign, [a1, a2, i, field, c]) = value.to_sign_bytes();
         let address = Short::from_sign_bytes(sign, [a1, a2]);
         let opcode = OpCode::from(c);
-        let index = InstructionIndex::try_from(i).map_err(|_| {
-            InvalidInstructionError {
-                kind: InvalidInstructionErrorKind::InvalidIndex,
-            }
+        let index = InstructionIndex::try_from(i).map_err(|_| InvalidInstructionError {
+            kind: InvalidInstructionErrorKind::InvalidIndex,
         })?;
 
-        let op = Op::match_opcode_field(opcode, field).ok_or(
-            InvalidInstructionError {
-                kind: InvalidInstructionErrorKind::InvalidField,
-            },
-        )?;
+        let op = Op::match_opcode_field(opcode, field)
+            .ok_or(InvalidInstructionError { kind: InvalidInstructionErrorKind::InvalidField })?;
 
         Ok(InstructionData { op, address, index, field }.to_inst())
     }
@@ -1410,8 +1405,7 @@ mod tests {
 
     use super::*;
 
-    fn error_message_cases() -> [(InvalidInstructionErrorKind, &'static str); 2]
-    {
+    fn error_message_cases() -> [(InvalidInstructionErrorKind, &'static str); 2] {
         use InvalidInstructionErrorKind::*;
 
         [
@@ -1434,10 +1428,7 @@ mod tests {
 
     #[test]
     fn invalid_instruction_index_error_display() {
-        assert_eq!(
-            InvalidInstructionIndexError(()).to_string(),
-            "invalid instruction index"
-        );
+        assert_eq!(InvalidInstructionIndexError(()).to_string(), "invalid instruction index");
     }
 
     #[test]

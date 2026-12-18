@@ -4,10 +4,7 @@ use std::ops::Neg;
 
 use thiserror::Error;
 
-use crate::asm::{
-    Instruction, InstructionIndex, InvalidInstructionError, Op, OpCode,
-    Program,
-};
+use crate::asm::{Instruction, InstructionIndex, InvalidInstructionError, Op, OpCode, Program};
 use crate::dev::DeviceList;
 use crate::dev::DeviceUnit;
 use crate::emu::bus::MemMoveError;
@@ -252,11 +249,7 @@ impl Emulator {
         todo!();
     }
 
-    pub fn add_breakpoint<C>(
-        &mut self,
-        kind: BreakpointKind,
-        condition: C,
-    ) -> BreakpointId
+    pub fn add_breakpoint<C>(&mut self, kind: BreakpointKind, condition: C) -> BreakpointId
     where
         C: Into<Box<dyn BreakpointCondition>>,
     {
@@ -271,10 +264,7 @@ impl Emulator {
         self.bm.clear_breakpoints();
     }
 
-    pub fn get_breakpoint(
-        &self,
-        id: BreakpointId,
-    ) -> Option<BreakpointRef<'_>> {
+    pub fn get_breakpoint(&self, id: BreakpointId) -> Option<BreakpointRef<'_>> {
         self.bm.get_breakpoint(id)
     }
 
@@ -282,9 +272,7 @@ impl Emulator {
         self.bm.breakpoints()
     }
 
-    pub fn active_breakpoints(
-        &self,
-    ) -> impl Iterator<Item = BreakpointRef<'_>> {
+    pub fn active_breakpoints(&self) -> impl Iterator<Item = BreakpointRef<'_>> {
         self.bm.active_breakpoints()
     }
 
@@ -336,9 +324,7 @@ impl Emulator {
         self.do_step_inner().map_err(|kind| EmulatorError { kind })
     }
 
-    fn do_step_inner(
-        &mut self,
-    ) -> Result<Option<StopReason>, EmulatorErrorKind> {
+    fn do_step_inner(&mut self) -> Result<Option<StopReason>, EmulatorErrorKind> {
         // Load instruction to execute
         self.inst_location = MemoryAddress::try_from(self.machine.location())
             .map_err(|_| EmulatorErrorKind::LocationOutOfBounds)?;
@@ -704,10 +690,11 @@ impl Emulator {
         address: MemoryAddress,
         field_spec: impl Into<Option<FieldSpec>>,
     ) -> Result<Word, EmulatorErrorKind> {
-        let word =
-            self.machine.bus().try_mem_read(address, field_spec).map_err(
-                |e| EmulatorErrorKind::LoadMemoryConflict(e.unit, address),
-            )?;
+        let word = self
+            .machine
+            .bus()
+            .try_mem_read(address, field_spec)
+            .map_err(|e| EmulatorErrorKind::LoadMemoryConflict(e.unit, address))?;
 
         self.bm.track_mem_load(&self.machine, address);
         Ok(word)
@@ -722,9 +709,7 @@ impl Emulator {
         self.machine
             .bus_mut()
             .try_mem_write(address, value, field_spec)
-            .map_err(|e| {
-                EmulatorErrorKind::StoreMemoryConflict(e.unit, address)
-            })?;
+            .map_err(|e| EmulatorErrorKind::StoreMemoryConflict(e.unit, address))?;
 
         self.bm.track_mem_store(&self.machine, address);
         Ok(())
@@ -776,11 +761,7 @@ impl Emulator {
         debug_assert_eq!(self.inst.opcode(), OpCode::Shift);
 
         let bytes = self.inst_indexed_address.to_i16();
-        if bytes >= 0 {
-            Ok(bytes as u32)
-        } else {
-            Err(EmulatorErrorKind::NegativeShift)
-        }
+        if bytes >= 0 { Ok(bytes as u32) } else { Err(EmulatorErrorKind::NegativeShift) }
     }
 
     fn jump_for_inst(&mut self) {
@@ -788,11 +769,7 @@ impl Emulator {
         self.machine.set_location(self.inst_indexed_address);
     }
 
-    fn op_add_sub(
-        &mut self,
-        field: FieldSpec,
-        is_sub: bool,
-    ) -> Result<(), EmulatorErrorKind> {
+    fn op_add_sub(&mut self, field: FieldSpec, is_sub: bool) -> Result<(), EmulatorErrorKind> {
         let ra = self.reg_a();
         let v = cond_neg(self.try_load_for_inst(field)?, is_sub);
         let (new_ra, overflow) = num::machine::add(ra, v);
@@ -898,10 +875,7 @@ impl Emulator {
         Ok(())
     }
 
-    fn op_shift_a(
-        &mut self,
-        shift: fn(Word, u32) -> Word,
-    ) -> Result<(), EmulatorErrorKind> {
+    fn op_shift_a(&mut self, shift: fn(Word, u32) -> Word) -> Result<(), EmulatorErrorKind> {
         let ra = self.reg_a();
         let bytes = self.try_get_shift_bytes_for_inst()?;
         let new_ra = shift(ra, bytes);
@@ -933,21 +907,15 @@ impl Emulator {
             .ok_or(EmulatorErrorKind::MoveSrcOutOfBounds(read_start, field))?;
 
         let write_start = self.machine.registers().reg_i1();
-        let write_range =
-            MemoryRange::from_short_len(write_start, len).ok_or(
-                EmulatorErrorKind::MoveDestOutOfBounds(write_start, field),
-            )?;
+        let write_range = MemoryRange::from_short_len(write_start, len)
+            .ok_or(EmulatorErrorKind::MoveDestOutOfBounds(write_start, field))?;
 
-        self.machine.bus_mut().try_mem_move(read_range, write_range).map_err(
-            |e| match e {
-                MemMoveError::ReadConflict(e) => {
-                    EmulatorErrorKind::MoveSrcConflict(e.unit, read_range)
-                }
-                MemMoveError::WriteConflict(e) => {
-                    EmulatorErrorKind::MoveDestConflict(e.unit, write_range)
-                }
-            },
-        )?;
+        self.machine.bus_mut().try_mem_move(read_range, write_range).map_err(|e| match e {
+            MemMoveError::ReadConflict(e) => EmulatorErrorKind::MoveSrcConflict(e.unit, read_range),
+            MemMoveError::WriteConflict(e) => {
+                EmulatorErrorKind::MoveDestConflict(e.unit, write_range)
+            }
+        })?;
 
         Ok(())
     }
@@ -970,26 +938,18 @@ impl Emulator {
         negate: bool,
     ) -> Result<(), EmulatorErrorKind> {
         let value = cond_neg(self.try_load_for_inst(field)?, negate);
-        let short_value = Short::try_from(value)
-            .map_err(|_| EmulatorErrorKind::LoadIndexOverflow)?;
+        let short_value =
+            Short::try_from(value).map_err(|_| EmulatorErrorKind::LoadIndexOverflow)?;
         self.set_index_reg(reg, short_value);
         Ok(())
     }
 
-    fn op_store_word(
-        &mut self,
-        field: FieldSpec,
-        reg: WordReg,
-    ) -> Result<(), EmulatorErrorKind> {
+    fn op_store_word(&mut self, field: FieldSpec, reg: WordReg) -> Result<(), EmulatorErrorKind> {
         let value = self.word_reg(reg);
         self.try_store_for_inst(value, field)
     }
 
-    fn op_store_index(
-        &mut self,
-        field: FieldSpec,
-        reg: IndexReg,
-    ) -> Result<(), EmulatorErrorKind> {
+    fn op_store_index(&mut self, field: FieldSpec, reg: IndexReg) -> Result<(), EmulatorErrorKind> {
         let value = self.index_reg(reg);
         self.try_store_for_inst(value.into(), field)
     }
@@ -1029,11 +989,7 @@ impl Emulator {
         self.set_word_reg(reg, value);
     }
 
-    fn op_inc_dec_index(
-        &mut self,
-        reg: IndexReg,
-        is_dec: bool,
-    ) -> Result<(), EmulatorErrorKind> {
+    fn op_inc_dec_index(&mut self, reg: IndexReg, is_dec: bool) -> Result<(), EmulatorErrorKind> {
         let rhs = cond_neg(self.inst_indexed_address, is_dec);
         let (value, overflow) = self.index_reg(reg).overflowing_add(rhs);
 
@@ -1045,11 +1001,7 @@ impl Emulator {
         Ok(())
     }
 
-    fn op_cmp_word(
-        &mut self,
-        field: FieldSpec,
-        reg: WordReg,
-    ) -> Result<(), EmulatorErrorKind> {
+    fn op_cmp_word(&mut self, field: FieldSpec, reg: WordReg) -> Result<(), EmulatorErrorKind> {
         let lhs = self.word_reg(reg).with_load(field);
         let rhs = self.try_load_for_inst(field)?;
 
@@ -1057,11 +1009,7 @@ impl Emulator {
         Ok(())
     }
 
-    fn op_cmp_index(
-        &mut self,
-        field: FieldSpec,
-        reg: IndexReg,
-    ) -> Result<(), EmulatorErrorKind> {
+    fn op_cmp_index(&mut self, field: FieldSpec, reg: IndexReg) -> Result<(), EmulatorErrorKind> {
         let lhs = Word::from(self.index_reg(reg)).with_load(field);
         let rhs = self.try_load_for_inst(field)?;
 
@@ -1087,33 +1035,19 @@ impl Emulator {
         }
     }
 
-    fn op_jump_word(
-        &mut self,
-        reg: WordReg,
-        cond: fn(Word) -> bool,
-        negate: bool,
-    ) {
+    fn op_jump_word(&mut self, reg: WordReg, cond: fn(Word) -> bool, negate: bool) {
         if cond(self.word_reg(reg)) != negate {
             self.jump_for_inst();
         }
     }
 
-    fn op_jump_index(
-        &mut self,
-        reg: IndexReg,
-        cond: fn(Short) -> bool,
-        negate: bool,
-    ) {
+    fn op_jump_index(&mut self, reg: IndexReg, cond: fn(Short) -> bool, negate: bool) {
         if cond(self.index_reg(reg)) != negate {
             self.jump_for_inst();
         }
     }
 
-    fn op_jump_ready(
-        &mut self,
-        unit: DeviceUnit,
-        on_ready: bool,
-    ) -> Result<(), EmulatorErrorKind> {
+    fn op_jump_ready(&mut self, unit: DeviceUnit, on_ready: bool) -> Result<(), EmulatorErrorKind> {
         let is_ready = self
             .machine
             .bus()
@@ -1144,22 +1078,15 @@ impl Emulator {
     fn op_in(&mut self, unit: DeviceUnit) -> Result<(), EmulatorErrorKind> {
         let block = self.reg_x();
         let start = self.inst_indexed_address;
-        let range =
-            MemoryRange::from_short_len(start, unit.kind().block_size())
-                .ok_or(EmulatorErrorKind::DeviceInputOutOfBounds(
-                    unit, start,
-                ))?;
+        let range = MemoryRange::from_short_len(start, unit.kind().block_size())
+            .ok_or(EmulatorErrorKind::DeviceInputOutOfBounds(unit, start))?;
 
-        self.machine.bus_mut().start_input(unit, range, block).map_err(
-            |e| match e {
-                StartInputError::NoDevice(_) => {
-                    EmulatorErrorKind::NoDevice(unit)
-                }
-                StartInputError::WriteConflict(e) => {
-                    EmulatorErrorKind::DeviceInputConflict(e.unit, range)
-                }
-            },
-        )?;
+        self.machine.bus_mut().start_input(unit, range, block).map_err(|e| match e {
+            StartInputError::NoDevice(_) => EmulatorErrorKind::NoDevice(unit),
+            StartInputError::WriteConflict(e) => {
+                EmulatorErrorKind::DeviceInputConflict(e.unit, range)
+            }
+        })?;
 
         self.bm.track_io_input(&self.machine, unit);
 
@@ -1172,19 +1099,14 @@ impl Emulator {
         let oob = || EmulatorErrorKind::DeviceOutputOutOfBounds(unit, start);
         let address = MemoryAddress::try_from(start).map_err(|_| oob())?;
         let range =
-            MemoryRange::from_address_len(address, unit.kind().block_size())
-                .ok_or_else(oob)?;
+            MemoryRange::from_address_len(address, unit.kind().block_size()).ok_or_else(oob)?;
 
-        self.machine.bus_mut().start_output(unit, range, block).map_err(
-            |e| match e {
-                StartOutputError::NoDevice(_) => {
-                    EmulatorErrorKind::NoDevice(unit)
-                }
-                StartOutputError::ReadConflict(e) => {
-                    EmulatorErrorKind::DeviceOutputConflict(e.unit, range)
-                }
-            },
-        )?;
+        self.machine.bus_mut().start_output(unit, range, block).map_err(|e| match e {
+            StartOutputError::NoDevice(_) => EmulatorErrorKind::NoDevice(unit),
+            StartOutputError::ReadConflict(e) => {
+                EmulatorErrorKind::DeviceOutputConflict(e.unit, range)
+            }
+        })?;
 
         self.bm.track_io_output(&self.machine, unit);
 
@@ -1210,30 +1132,17 @@ mod tests {
         let unit = DeviceUnit::CardReader;
         let address = MemoryAddress::from(100u8);
         let range = MemoryRange::from_address_len(address, 16).unwrap();
-        let invalid_instruction =
-            Instruction::try_from(word![+, 0, 0, 7, 0, 0]).unwrap_err();
+        let invalid_instruction = Instruction::try_from(word![+, 0, 0, 7, 0, 0]).unwrap_err();
 
         vec![
-            (
-                InvalidInstruction(invalid_instruction),
-                "invalid instruction: invalid index",
-            ),
+            (InvalidInstruction(invalid_instruction), "invalid instruction: invalid index"),
             (IndexingOverflow, "address overflowed during indexing"),
-            (
-                LoadIndexOverflow,
-                "value loaded into index register is out of range",
-            ),
+            (LoadIndexOverflow, "value loaded into index register is out of range"),
             (IncIndexOverflow, "index register overflowed"),
             (NegativeShift, "shift amount is negative"),
             (LocationOutOfBounds, "instruction location is out of bounds"),
-            (
-                LoadMemoryOutOfBounds(short!(-5)),
-                "cannot load from invalid memory address -5",
-            ),
-            (
-                StoreMemoryOutOfBounds(short!(4001)),
-                "cannot store to invalid memory address 4001",
-            ),
+            (LoadMemoryOutOfBounds(short!(-5)), "cannot load from invalid memory address -5"),
+            (StoreMemoryOutOfBounds(short!(4001)), "cannot store to invalid memory address 4001"),
             (
                 LoadMemoryConflict(unit, address),
                 "cannot load from memory address 100: \

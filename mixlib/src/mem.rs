@@ -11,9 +11,7 @@ use crate::num::{FieldSpec, LocationCounter, Short, Word, impl_int_repr};
 ///
 /// Represents all valid MIX addresses: 0 to 3999.
 #[repr(transparent)]
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default, Hash,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default, Hash)]
 pub struct MemoryAddress(u16);
 
 impl MemoryAddress {
@@ -30,11 +28,7 @@ impl MemoryAddress {
 
     /// Converts a `usize` to [`MemoryAddress`].
     pub const fn from_usize(value: usize) -> Option<Self> {
-        if value <= Self::MAX.to_usize() {
-            Some(Self(value as u16))
-        } else {
-            None
-        }
+        if value <= Self::MAX.to_usize() { Some(Self(value as u16)) } else { None }
     }
 
     /// Converts an `usize` to a [`MemoryAddress`], ignoring validity.
@@ -76,8 +70,7 @@ impl Encode for MemoryAddress {
 
 impl Decode for MemoryAddress {
     fn decode<R: io::Read>(r: R) -> io::Result<Self> {
-        Self::from_usize(u16::decode(r)? as usize)
-            .ok_or_else(|| EncodingError(()).into())
+        Self::from_usize(u16::decode(r)? as usize).ok_or_else(|| EncodingError(()).into())
     }
 }
 
@@ -106,11 +99,7 @@ impl MemoryRange {
     pub fn from_address_len(start: MemoryAddress, len: usize) -> Option<Self> {
         Some(Self {
             start,
-            last: start
-                .to_usize()
-                .checked_add(len.checked_sub(1)?)?
-                .try_into()
-                .ok()?,
+            last: start.to_usize().checked_add(len.checked_sub(1)?)?.try_into().ok()?,
         })
     }
 
@@ -170,11 +159,7 @@ impl Memory {
         self.data.fill(Word::POS_ZERO);
     }
 
-    pub fn load<F: Into<Option<FieldSpec>>>(
-        &self,
-        address: MemoryAddress,
-        field_spec: F,
-    ) -> Word {
+    pub fn load<F: Into<Option<FieldSpec>>>(&self, address: MemoryAddress, field_spec: F) -> Word {
         match field_spec.into() {
             Some(spec) => self[address].with_load(spec),
             None => self[address],
@@ -242,9 +227,6 @@ mod tests {
 
     #[test]
     fn invalid_memory_range_error_display() {
-        assert_eq!(
-            InvalidMemoryRangeError(()).to_string(),
-            "invalid memory range"
-        );
+        assert_eq!(InvalidMemoryRangeError(()).to_string(), "invalid memory range");
     }
 }

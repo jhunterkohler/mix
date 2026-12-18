@@ -137,16 +137,12 @@ impl SymbolDb {
         for def in factory_entry.definitions {
             let reference_pos = references.len();
             let range = offsets.span_to_range(def.span).unwrap();
-            let selection_range =
-                offsets.span_to_range(def.selection_span).unwrap();
+            let selection_range = offsets.span_to_range(def.selection_span).unwrap();
             let index_entry = IndexEntry { entry_pos, reference_pos };
 
             definitions.push(SymbolDef { range, selection_range });
 
-            references.push(SymbolRef {
-                range: selection_range,
-                is_definition: true,
-            });
+            references.push(SymbolRef { range: selection_range, is_definition: true });
 
             self.index.insert(def.span.start..=def.span.end, index_entry);
         }
@@ -186,10 +182,7 @@ struct FactorySymbolEntry {
 }
 
 impl FactorySymbolEntry {
-    fn resolve_symbol_value(
-        &self,
-        assemble: &DocumentAssemble,
-    ) -> Option<Word> {
+    fn resolve_symbol_value(&self, assemble: &DocumentAssemble) -> Option<Word> {
         match self.definitions.len() {
             // Undefined.
             0 => Some(Word::POS_ZERO),
@@ -240,10 +233,7 @@ impl<'a> Factory<'a> {
     fn create(mut self) -> SymbolDb {
         self.on_ast(self.parse.ast());
 
-        let mut dest = SymbolDb {
-            entries: Default::default(),
-            index: Default::default(),
-        };
+        let mut dest = SymbolDb { entries: Default::default(), index: Default::default() };
 
         for entry in self.inactive_symbols {
             dest.add_entry(self.offsets, self.assemble, entry);
@@ -288,10 +278,7 @@ impl<'a> Factory<'a> {
 
     fn on_loc(&mut self, line: &ast::Line, loc: &ast::Loc) {
         let symbol = loc.symbol();
-        let make_definition = || FactorySymbolDef {
-            span: line.span(),
-            selection_span: loc.span(),
-        };
+        let make_definition = || FactorySymbolDef { span: line.span(), selection_span: loc.span() };
 
         let mut make_entry = || FactorySymbolEntry {
             name: name_symbol(&self.offsets, loc.span(), symbol),
@@ -326,9 +313,7 @@ impl<'a> Factory<'a> {
         match a_part.kind() {
             ast::APartKind::Empty => {}
             ast::APartKind::Expr(expr) => self.on_expr(expr),
-            ast::APartKind::FutureRef(symbol) => {
-                self.on_future_ref(a_part.span(), *symbol)
-            }
+            ast::APartKind::FutureRef(symbol) => self.on_future_ref(a_part.span(), *symbol),
             ast::APartKind::LiteralConstant(wvalue) => self.on_wvalue(wvalue),
         }
     }
@@ -383,11 +368,7 @@ impl<'a> Factory<'a> {
                 }
                 Entry::Vacant(vacant) => {
                     vacant.insert(FactorySymbolEntry {
-                        name: name_symbol(
-                            &self.offsets,
-                            atomic.span(),
-                            symbol,
-                        ),
+                        name: name_symbol(&self.offsets, atomic.span(), symbol),
                         symbol,
                         definitions: Vec::new(),
                         references: vec![atomic.span()],
@@ -405,11 +386,7 @@ impl<'a> Factory<'a> {
     }
 }
 
-fn name_symbol(
-    offsets: &DocumentOffsets,
-    span: Span,
-    symbol: Symbol,
-) -> String {
+fn name_symbol(offsets: &DocumentOffsets, span: Span, symbol: Symbol) -> String {
     match symbol {
         Symbol::Local(index) => {
             let lineno = offsets.offset_to_lineno(span.start).unwrap();

@@ -137,16 +137,11 @@ impl SymbolName {
 
         if src.is_empty() {
             Err(SymbolNameTryFromError { kind: Empty })
-        } else if !src
-            .iter()
-            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
-        {
+        } else if !src.iter().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()) {
             Err(SymbolNameTryFromError { kind: BadChar })
         } else if src.len() > 10 {
             Err(SymbolNameTryFromError { kind: TooLong })
-        } else if src.len() == 2
-            && src[0].is_ascii_digit()
-            && matches!(src[1], b'H' | b'F' | b'B')
+        } else if src.len() == 2 && src[0].is_ascii_digit() && matches!(src[1], b'H' | b'F' | b'B')
         {
             Err(SymbolNameTryFromError { kind: LocalSymbol })
         } else if !src.iter().any(u8::is_ascii_uppercase) {
@@ -228,8 +223,7 @@ impl Decode for SymbolName {
         }
 
         let mut buf = [0; 10];
-        r.read_exact(&mut buf[0..len])
-            .map_err(EncodingError::replace_unexpected_eof)?;
+        r.read_exact(&mut buf[0..len]).map_err(EncodingError::replace_unexpected_eof)?;
 
         Self::from_bytes(&buf[0..len]).map_err(|_| EncodingError(()).into())
     }
@@ -394,9 +388,7 @@ mod tests {
     fn symbol_name_from_bytes_err_empty() {
         assert_eq!(
             SymbolName::from_bytes(b""),
-            Err(SymbolNameTryFromError {
-                kind: SymbolNameTryFromErrorKind::Empty
-            })
+            Err(SymbolNameTryFromError { kind: SymbolNameTryFromErrorKind::Empty })
         );
     }
 
@@ -404,9 +396,7 @@ mod tests {
     fn symbol_name_from_bytes_err_bad_char() {
         assert_eq!(
             SymbolName::from_bytes("Σ".as_bytes()),
-            Err(SymbolNameTryFromError {
-                kind: SymbolNameTryFromErrorKind::BadChar
-            })
+            Err(SymbolNameTryFromError { kind: SymbolNameTryFromErrorKind::BadChar })
         );
     }
 
@@ -414,9 +404,7 @@ mod tests {
     fn symbol_name_from_bytes_err_too_long() {
         assert_eq!(
             SymbolName::from_bytes(b"ABCDEFGHIJK"),
-            Err(SymbolNameTryFromError {
-                kind: SymbolNameTryFromErrorKind::TooLong
-            })
+            Err(SymbolNameTryFromError { kind: SymbolNameTryFromErrorKind::TooLong })
         );
     }
 
@@ -424,9 +412,7 @@ mod tests {
     fn symbol_name_from_byte_err_local_symbol() {
         assert_eq!(
             SymbolName::from_bytes(b"1B"),
-            Err(SymbolNameTryFromError {
-                kind: SymbolNameTryFromErrorKind::LocalSymbol
-            })
+            Err(SymbolNameTryFromError { kind: SymbolNameTryFromErrorKind::LocalSymbol })
         );
     }
 
@@ -434,14 +420,11 @@ mod tests {
     fn symbol_name_from_byte_err_no_alpha() {
         assert_eq!(
             SymbolName::from_bytes(b"12345"),
-            Err(SymbolNameTryFromError {
-                kind: SymbolNameTryFromErrorKind::NoAlpha
-            })
+            Err(SymbolNameTryFromError { kind: SymbolNameTryFromErrorKind::NoAlpha })
         );
     }
 
-    fn error_message_cases() -> [(SymbolNameTryFromErrorKind, &'static str); 5]
-    {
+    fn error_message_cases() -> [(SymbolNameTryFromErrorKind, &'static str); 5] {
         use SymbolNameTryFromErrorKind::*;
 
         [
@@ -465,10 +448,7 @@ mod tests {
 
     #[test]
     fn symbol_index_try_from_error_display() {
-        assert_eq!(
-            SymbolIndexTryFromError(()).to_string(),
-            "invalid symbol index"
-        );
+        assert_eq!(SymbolIndexTryFromError(()).to_string(), "invalid symbol index");
     }
 
     #[test]

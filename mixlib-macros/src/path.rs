@@ -10,8 +10,7 @@ pub struct MixlibPath {
 
 impl MixlibPath {
     pub fn new_spanned(span: Span) -> Self {
-        let found = crate_name("mixlib")
-            .expect("`mixlib` should be present in Cargo.toml");
+        let found = crate_name("mixlib").expect("`mixlib` should be present in Cargo.toml");
 
         let name = match &found {
             FoundCrate::Itself => "mixlib",

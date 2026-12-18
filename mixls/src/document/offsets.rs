@@ -14,10 +14,7 @@ impl DocumentOffsets {
 
     pub fn position_to_offset(&self, pos: Position) -> Option<usize> {
         self.index
-            .to_utf8(
-                WideEncoding::Utf16,
-                WideLineCol { col: pos.character, line: pos.line },
-            )
+            .to_utf8(WideEncoding::Utf16, WideLineCol { col: pos.character, line: pos.line })
             .and_then(|line_col| self.index.offset(line_col))
             .and_then(|offset| usize::try_from(offset).ok())
     }
@@ -26,9 +23,7 @@ impl DocumentOffsets {
         TextSize::try_from(offset)
             .ok()
             .and_then(|offset| self.index.try_line_col(offset))
-            .and_then(|line_col| {
-                self.index.to_wide(WideEncoding::Utf16, line_col)
-            })
+            .and_then(|line_col| self.index.to_wide(WideEncoding::Utf16, line_col))
             .map(|wide_line_col| Position {
                 line: wide_line_col.line,
                 character: wide_line_col.col,
@@ -59,9 +54,7 @@ impl DocumentOffsets {
             .ok()
             .and_then(|lineno| self.index.line(lineno))
             .and_then(|text_range| {
-                usize::try_from(text_range.start())
-                    .ok()
-                    .zip(usize::try_from(text_range.end()).ok())
+                usize::try_from(text_range.start()).ok().zip(usize::try_from(text_range.end()).ok())
             })
             .map(|(start, end)| Span::new(start, end))
     }

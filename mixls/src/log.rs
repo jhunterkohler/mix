@@ -4,57 +4,21 @@ use tower_lsp_server::ls_types as lsp;
 
 #[derive(Clone, Debug)]
 pub enum LogEvent {
-    DidOpenUnknownLanguageId {
-        uri: lsp::Uri,
-        version: i32,
-        language_id: String,
-    },
-    GoToDefinitionUnopened {
-        uri: lsp::Uri,
-    },
-    ReferencesUnopened {
-        uri: lsp::Uri,
-    },
-    DocumentSymbolUnopened {
-        uri: lsp::Uri,
-    },
-    DocumentHighlightUnopened {
-        uri: lsp::Uri,
-    },
-    FormattingUnopened {
-        uri: lsp::Uri,
-    },
-    DidChangeUnopened {
-        uri: lsp::Uri,
-    },
-    DidChangeOutdated {
-        uri: lsp::Uri,
-        current_version: i32,
-        update_version: i32,
-    },
-    DidSaveUnopened {
-        uri: lsp::Uri,
-    },
-    DidOpenDocumentRepeat {
-        uri: lsp::Uri,
-        new_version: i32,
-        old_version: i32,
-    },
-    DidCloseUnopened {
-        uri: lsp::Uri,
-    },
-    PrepareRenameUnopened {
-        uri: lsp::Uri,
-    },
-    RenameUnopened {
-        uri: lsp::Uri,
-    },
-    HoverUnopened {
-        uri: lsp::Uri,
-    },
-    CompletionUnopened {
-        uri: lsp::Uri,
-    },
+    DidOpenUnknownLanguageId { uri: lsp::Uri, version: i32, language_id: String },
+    GoToDefinitionUnopened { uri: lsp::Uri },
+    ReferencesUnopened { uri: lsp::Uri },
+    DocumentSymbolUnopened { uri: lsp::Uri },
+    DocumentHighlightUnopened { uri: lsp::Uri },
+    FormattingUnopened { uri: lsp::Uri },
+    DidChangeUnopened { uri: lsp::Uri },
+    DidChangeOutdated { uri: lsp::Uri, current_version: i32, update_version: i32 },
+    DidSaveUnopened { uri: lsp::Uri },
+    DidOpenDocumentRepeat { uri: lsp::Uri, new_version: i32, old_version: i32 },
+    DidCloseUnopened { uri: lsp::Uri },
+    PrepareRenameUnopened { uri: lsp::Uri },
+    RenameUnopened { uri: lsp::Uri },
+    HoverUnopened { uri: lsp::Uri },
+    CompletionUnopened { uri: lsp::Uri },
 }
 
 impl LogEvent {
@@ -84,12 +48,11 @@ impl fmt::Display for LogEvent {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         use LogEvent::*;
         match self {
-            DidOpenUnknownLanguageId { uri, version, language_id } => f
-                .write_fmt(format_args!(
-                    "textDocument/didOpen recieved on {} version {version} \
+            DidOpenUnknownLanguageId { uri, version, language_id } => f.write_fmt(format_args!(
+                "textDocument/didOpen recieved on {} version {version} \
                     with unknown language id {language_id}.",
-                    uri.as_str()
-                )),
+                uri.as_str()
+            )),
             GoToDefinitionUnopened { uri } => f.write_fmt(format_args!(
                 "textDocument/gotoDefinition recieved on {} but it is \
                 not open.",
@@ -117,24 +80,24 @@ impl fmt::Display for LogEvent {
                 "textDocument/didChange recieved on {} but it is not open.",
                 uri.as_str()
             )),
-            DidChangeOutdated { uri, current_version, update_version } => f
-                .write_fmt(format_args!(
+            DidChangeOutdated { uri, current_version, update_version } => {
+                f.write_fmt(format_args!(
                     "textDocument/didChange recieved on {} for version \
                     {update_version} when version {current_version} is \
                     already tracked.",
                     uri.as_str()
-                )),
+                ))
+            }
             DidSaveUnopened { uri } => f.write_fmt(format_args!(
                 "textDocument/didSave recieved on {} but it is not open.",
                 uri.as_str()
             )),
-            DidOpenDocumentRepeat { uri, new_version, old_version } => f
-                .write_fmt(format_args!(
-                    "textDocument/didOpen recieved on {} version \
+            DidOpenDocumentRepeat { uri, new_version, old_version } => f.write_fmt(format_args!(
+                "textDocument/didOpen recieved on {} version \
                     {new_version} when version {old_version} is already \
                     opened.",
-                    uri.as_str()
-                )),
+                uri.as_str()
+            )),
             DidCloseUnopened { uri } => f.write_fmt(format_args!(
                 "textDocument/didClone recieved on {} but it is not open.",
                 uri.as_str()

@@ -63,26 +63,16 @@ impl<'a> Factory<'a> {
         let diagnostics = if self.parse.errors().is_empty() {
             match self.assemble.kind() {
                 Ok(_) => Vec::new(),
-                Err(errors) => errors
-                    .iter()
-                    .map(|err| self.assembly_err_diagnostic(err))
-                    .collect(),
+                Err(errors) => errors.iter().map(|err| self.assembly_err_diagnostic(err)).collect(),
             }
         } else {
-            self.parse
-                .errors()
-                .iter()
-                .map(|err| self.parse_err_diagnostic(err))
-                .collect()
+            self.parse.errors().iter().map(|err| self.parse_err_diagnostic(err)).collect()
         };
 
         DocumentDiagnostics { diagnostics }
     }
 
-    fn parse_err_diagnostic(
-        &self,
-        err: &ast::ParseError,
-    ) -> DocumentDiagnosticEntry {
+    fn parse_err_diagnostic(&self, err: &ast::ParseError) -> DocumentDiagnosticEntry {
         DocumentDiagnosticEntry {
             range: self.offsets.span_to_range(err.span()).unwrap(),
             severity: lsp::DiagnosticSeverity::ERROR,
@@ -90,10 +80,7 @@ impl<'a> Factory<'a> {
         }
     }
 
-    fn assembly_err_diagnostic(
-        &self,
-        err: &asm::AssemblyError,
-    ) -> DocumentDiagnosticEntry {
+    fn assembly_err_diagnostic(&self, err: &asm::AssemblyError) -> DocumentDiagnosticEntry {
         DocumentDiagnosticEntry {
             range: self.offsets.span_to_range(err.span()).unwrap(),
             severity: lsp::DiagnosticSeverity::ERROR,

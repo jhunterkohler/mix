@@ -178,12 +178,8 @@ impl DeviceUnit {
     pub const fn kind(self) -> DeviceKind {
         use DeviceUnit::*;
         match self {
-            Tape0 | Tape1 | Tape2 | Tape3 | Tape4 | Tape5 | Tape6 | Tape7 => {
-                DeviceKind::Tape
-            }
-            Disk0 | Disk1 | Disk2 | Disk3 | Disk4 | Disk5 | Disk6 | Disk7 => {
-                DeviceKind::Disk
-            }
+            Tape0 | Tape1 | Tape2 | Tape3 | Tape4 | Tape5 | Tape6 | Tape7 => DeviceKind::Tape,
+            Disk0 | Disk1 | Disk2 | Disk3 | Disk4 | Disk5 | Disk6 | Disk7 => DeviceKind::Disk,
             CardReader => DeviceKind::CardReader,
             CardPunch => DeviceKind::CardPunch,
             LinePrinter => DeviceKind::LinePrinter,
@@ -382,11 +378,9 @@ impl<W: io::Write> CharWrite for W {
             let mut utf8_offset = 0;
 
             for (byte_pos, byte) in bytes.iter().copied().enumerate() {
-                let c = Char::try_from(byte).map_err(|_| {
-                    InvalidOutputCharError {
-                        pos: word_pos * Word::BYTES as usize + byte_pos,
-                        byte,
-                    }
+                let c = Char::try_from(byte).map_err(|_| InvalidOutputCharError {
+                    pos: word_pos * Word::BYTES as usize + byte_pos,
+                    byte,
                 })?;
 
                 utf8_offset += c.encode_utf8(&mut utf8[utf8_offset..]).len();
@@ -401,11 +395,7 @@ impl<W: io::Write> CharWrite for W {
 }
 
 pub trait CharRead {
-    fn read_chars(
-        &mut self,
-        buf: &mut [Word],
-        is_terminal: bool,
-    ) -> io::Result<()>;
+    fn read_chars(&mut self, buf: &mut [Word], is_terminal: bool) -> io::Result<()>;
 }
 
 /// Error returned by [`CharRead::read_chars`] when a character that was read
@@ -429,11 +419,7 @@ impl From<InvalidInputCharError> for io::Error {
 }
 
 impl<R: io::BufRead> CharRead for R {
-    fn read_chars(
-        &mut self,
-        buf: &mut [Word],
-        is_terminal: bool,
-    ) -> io::Result<()> {
+    fn read_chars(&mut self, buf: &mut [Word], is_terminal: bool) -> io::Result<()> {
         let mut linebuf = String::new();
         self.read_line(&mut linebuf)?;
 
@@ -473,10 +459,7 @@ mod tests {
 
     #[test]
     fn invalid_device_unit_error_display() {
-        assert_eq!(
-            InvalidDeviceUnitError(()).to_string(),
-            "invalid device unit"
-        );
+        assert_eq!(InvalidDeviceUnitError(()).to_string(), "invalid device unit");
     }
 
     #[test]

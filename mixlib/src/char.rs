@@ -382,9 +382,6 @@ mod tests {
 
     #[test]
     fn try_from_char_error_display() {
-        assert_eq!(
-            TryFromCharError(()).to_string(),
-            "converted value is an invalid character"
-        );
+        assert_eq!(TryFromCharError(()).to_string(), "converted value is an invalid character");
     }
 }

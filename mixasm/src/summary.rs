@@ -31,9 +31,7 @@ impl Summary {
         let symbol_table =
             Vec::from_iter(program_debug_info.symbols().iter().filter_map(
                 |info| match info.symbol() {
-                    Symbol::NonLocal(name) => {
-                        Some(SymbolEntry { name, value: info.value() })
-                    }
+                    Symbol::NonLocal(name) => Some(SymbolEntry { name, value: info.value() }),
                     Symbol::Local(_) => None,
                 },
             ));
@@ -47,10 +45,7 @@ impl Summary {
                 .map(|entry| (entry.address(), entry.line_no() + 1)),
         );
         let string_map = HashMap::<MemoryAddress, [Char; 5]>::from_iter(
-            program_debug_info
-                .strings()
-                .iter()
-                .map(|info| (info.address(), info.chars())),
+            program_debug_info.strings().iter().map(|info| (info.address(), info.chars())),
         );
 
         let mut memory_table = Vec::new();
@@ -85,10 +80,7 @@ impl fmt::Display for Summary {
         f.write_str("\n** Symbol Table\n")?;
 
         for entry in &self.symbol_table {
-            f.write_fmt(format_args!(
-                "{: <11} := {}\n",
-                entry.name, entry.value
-            ))?;
+            f.write_fmt(format_args!("{: <11} := {}\n", entry.name, entry.value))?;
         }
 
         f.write_str("\n** Memory\n")?;
@@ -161,10 +153,7 @@ mod tests {
         let out = summarize("* comment\n ORIG 100\nSTART NOP\n END START\n");
 
         // `NOP` is stored at address 100 and is on line 3.
-        let row = out
-            .lines()
-            .find(|l| l.contains("0100"))
-            .expect("row for address 100");
+        let row = out.lines().find(|l| l.contains("0100")).expect("row for address 100");
 
         assert!(row.starts_with("0003"), "{row}");
     }
@@ -178,9 +167,7 @@ mod tests {
 
     #[test]
     fn summary_sorts_memory_by_address() {
-        let out = summarize(
-            " ORIG 200\nSTART CON 1\n ORIG 100\n CON 2\n END START\n",
-        );
+        let out = summarize(" ORIG 200\nSTART CON 1\n ORIG 100\n CON 2\n END START\n");
         let addresses: Vec<_> = out
             .lines()
             .filter(|l| l.contains("CON "))

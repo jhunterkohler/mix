@@ -6,9 +6,9 @@ use thiserror::Error;
 
 use crate::asm::Op;
 use crate::ast::{
-    APart, APartKind, AlfString, Ast, AtomicExpr, AtomicExprKind, Expr,
-    ExprBinOp, FPart, FPartKind, IPart, IPartKind, Line, Loc, MixOpAddress,
-    OpAddress, OpAddressKind, Sign, Symbol, WValue,
+    APart, APartKind, AlfString, Ast, AtomicExpr, AtomicExprKind, Expr, ExprBinOp, FPart,
+    FPartKind, IPart, IPartKind, Line, Loc, MixOpAddress, OpAddress, OpAddressKind, Sign, Symbol,
+    WValue,
 };
 use crate::char::Char;
 use crate::source::Span;
@@ -327,8 +327,7 @@ impl<'a> Parser<'a> {
             let name = self.src[span].as_bytes();
 
             if name.len() == 2 && name[0].is_ascii_digit() {
-                let index =
-                    SymbolIndex::try_from((name[0] - b'0') as usize).unwrap();
+                let index = SymbolIndex::try_from((name[0] - b'0') as usize).unwrap();
 
                 match name[1] {
                     b'B' => {
@@ -363,9 +362,7 @@ impl<'a> Parser<'a> {
         loop {
             match self.peek() {
                 Some(c @ '0'..='9') => {
-                    value = value
-                        .wrapping_mul(10)
-                        .wrapping_add(c as u64 - '0' as u64);
+                    value = value.wrapping_mul(10).wrapping_add(c as u64 - '0' as u64);
 
                     self.next();
                 }
@@ -394,10 +391,9 @@ impl<'a> Parser<'a> {
     fn parse_atomic_expr(&mut self) -> Result<AtomicExpr, ParseError> {
         match self.peek() {
             Some(c) if c.is_alphanumeric() => self.atomic_num_or_sym(),
-            Some('*') => Ok(AtomicExpr {
-                span: self.next_span().unwrap(),
-                kind: AtomicExprKind::Location,
-            }),
+            Some('*') => {
+                Ok(AtomicExpr { span: self.next_span().unwrap(), kind: AtomicExprKind::Location })
+            }
             _ => Err(self.unexpected_err()),
         }
     }
@@ -478,11 +474,7 @@ impl<'a> Parser<'a> {
             Some('/') => {
                 self.next();
 
-                if self.bump_if_eq('/') {
-                    Some(ExprBinOp::HighDiv)
-                } else {
-                    Some(ExprBinOp::Div)
-                }
+                if self.bump_if_eq('/') { Some(ExprBinOp::HighDiv) } else { Some(ExprBinOp::Div) }
             }
             Some(':') => {
                 self.next();
@@ -536,9 +528,7 @@ impl<'a> Parser<'a> {
     }
 
     /// Parse a literal constant.
-    fn parse_literal_constant(
-        &mut self,
-    ) -> Result<ParsedLiteralConstant, ParseError> {
+    fn parse_literal_constant(&mut self) -> Result<ParsedLiteralConstant, ParseError> {
         let start = self.pos();
 
         if self.bump_if_eq('=') {
@@ -554,10 +544,7 @@ impl<'a> Parser<'a> {
                     kind: ParseErrorKind::InvalidLiteralConstantTooLong,
                 })
             } else {
-                Ok(ParsedLiteralConstant {
-                    span: Span::new(start, self.pos()),
-                    w_value: wval,
-                })
+                Ok(ParsedLiteralConstant { span: Span::new(start, self.pos()), w_value: wval })
             }
         } else {
             Err(self.unexpected_err())
@@ -581,17 +568,15 @@ impl<'a> Parser<'a> {
                     self.next();
                     break;
                 }
-                Some(c) if !self.is_line_end() => {
-                    match Char::from_unicode_with_replacement(c) {
-                        Some(d) => {
-                            self.next();
-                            if let Some(dest) = chars_it.next() {
-                                *dest = d;
-                            }
+                Some(c) if !self.is_line_end() => match Char::from_unicode_with_replacement(c) {
+                    Some(d) => {
+                        self.next();
+                        if let Some(dest) = chars_it.next() {
+                            *dest = d;
                         }
-                        None => bad_char = bad_char.or(self.next_span()),
                     }
-                }
+                    None => bad_char = bad_char.or(self.next_span()),
+                },
                 _ => {
                     return Err(ParseError {
                         kind: ParseErrorKind::UnclosedAlfString,
@@ -635,27 +620,17 @@ impl<'a> Parser<'a> {
     fn parse_a_part(&mut self) -> Result<APart, ParseError> {
         match self.peek() {
             Some('=') => {
-                let ParsedLiteralConstant { span, w_value } =
-                    self.parse_literal_constant()?;
+                let ParsedLiteralConstant { span, w_value } = self.parse_literal_constant()?;
 
-                Ok(APart {
-                    span,
-                    kind: APartKind::LiteralConstant(Box::new(w_value)),
-                })
+                Ok(APart { span, kind: APartKind::LiteralConstant(Box::new(w_value)) })
             }
             // A leading `*` is always the location counter.
             Some('+' | '-' | '*') => {
                 let expr = self.parse_expr()?;
-                Ok(APart {
-                    span: expr.span,
-                    kind: APartKind::Expr(Box::new(expr)),
-                })
+                Ok(APart { span: expr.span, kind: APartKind::Expr(Box::new(expr)) })
             }
             Some(c) if c.is_alphanumeric() => self.optimistic_future_ref(),
-            _ => Ok(APart {
-                span: Span::empty(self.pos()),
-                kind: APartKind::Empty,
-            }),
+            _ => Ok(APart { span: Span::empty(self.pos()), kind: APartKind::Empty }),
         }
     }
 
@@ -733,23 +708,14 @@ impl<'a> Parser<'a> {
 
                 Ok(OpAddress {
                     span: f_part.span.with_start(start),
-                    kind: OpAddressKind::Mix(MixOpAddress {
-                        op,
-                        a_part,
-                        i_part,
-                        f_part,
-                    }),
+                    kind: OpAddressKind::Mix(MixOpAddress { op, a_part, i_part, f_part }),
                 })
             }
         }
     }
 
     /// Continue parsing an op-address EQU, ORIG, CON, or END.
-    fn op_address_w_value(
-        &mut self,
-        start: usize,
-        op: WValueOp,
-    ) -> Result<OpAddress, ParseError> {
+    fn op_address_w_value(&mut self, start: usize, op: WValueOp) -> Result<OpAddress, ParseError> {
         self.skip_inline_whitespace();
         let wval = self.parse_w_value()?;
 
@@ -951,13 +917,7 @@ mod tests {
     }
 
     fn w_value_num(value: u64, span: Span) -> WValue {
-        WValue {
-            span,
-            parts: vec![(
-                expr_num(value, span),
-                fpart_empty(Span::empty(span.end)),
-            )],
-        }
+        WValue { span, parts: vec![(expr_num(value, span), fpart_empty(Span::empty(span.end)))] }
     }
 
     #[test]
@@ -966,10 +926,7 @@ mod tests {
 
         assert_eq!(
             parser.parse_symbol(),
-            Err(ParseError {
-                kind: ParseErrorKind::UnexpectedChar,
-                span: Span::from(0..3)
-            })
+            Err(ParseError { kind: ParseErrorKind::UnexpectedChar, span: Span::from(0..3) })
         );
 
         assert_eq!(parser.pos(), 0);
@@ -981,10 +938,7 @@ mod tests {
 
         assert_eq!(
             parser.parse_symbol(),
-            Err(ParseError {
-                kind: ParseErrorKind::UnexpectedNewLine,
-                span: Span::from(0..1)
-            })
+            Err(ParseError { kind: ParseErrorKind::UnexpectedNewLine, span: Span::from(0..1) })
         );
 
         assert_eq!(parser.pos(), 0);
@@ -996,10 +950,7 @@ mod tests {
 
         assert_eq!(
             parser.parse_symbol(),
-            Err(ParseError {
-                kind: ParseErrorKind::UnexpectedEOF,
-                span: Span::from(0..0)
-            })
+            Err(ParseError { kind: ParseErrorKind::UnexpectedEOF, span: Span::from(0..0) })
         );
 
         assert_eq!(parser.pos(), 0);
@@ -1024,10 +975,7 @@ mod tests {
 
         assert_eq!(
             parser.parse_symbol(),
-            Err(ParseError {
-                kind: ParseErrorKind::InvalidSymbolTooLong,
-                span: Span::from(0..11),
-            })
+            Err(ParseError { kind: ParseErrorKind::InvalidSymbolTooLong, span: Span::from(0..11) })
         );
     }
     #[test]
@@ -1036,10 +984,7 @@ mod tests {
 
         assert_eq!(
             parser.parse_symbol(),
-            Err(ParseError {
-                kind: ParseErrorKind::InvalidSymbolNoAlpha,
-                span: Span::from(0..10),
-            })
+            Err(ParseError { kind: ParseErrorKind::InvalidSymbolNoAlpha, span: Span::from(0..10) })
         );
     }
 
@@ -1052,10 +997,7 @@ mod tests {
         ] {
             let mut parser = Parser::new(src);
 
-            assert_eq!(
-                parser.parse_symbol(),
-                Ok(ParsedSymbol { span: Span::from(0..2), kind })
-            );
+            assert_eq!(parser.parse_symbol(), Ok(ParsedSymbol { span: Span::from(0..2), kind }));
         }
     }
 
@@ -1085,10 +1027,7 @@ mod tests {
 
         assert_eq!(
             parser.parse_number(),
-            Err(ParseError {
-                kind: ParseErrorKind::UnexpectedChar,
-                span: Span::from(0..3)
-            })
+            Err(ParseError { kind: ParseErrorKind::UnexpectedChar, span: Span::from(0..3) })
         );
 
         assert_eq!(parser.pos(), 0);
@@ -1100,10 +1039,7 @@ mod tests {
 
         assert_eq!(
             parser.parse_number(),
-            Err(ParseError {
-                kind: ParseErrorKind::UnexpectedNewLine,
-                span: Span::from(0..1)
-            })
+            Err(ParseError { kind: ParseErrorKind::UnexpectedNewLine, span: Span::from(0..1) })
         );
 
         assert_eq!(parser.pos(), 0);
@@ -1115,10 +1051,7 @@ mod tests {
 
         assert_eq!(
             parser.parse_number(),
-            Err(ParseError {
-                kind: ParseErrorKind::UnexpectedEOF,
-                span: Span::from(0..0)
-            })
+            Err(ParseError { kind: ParseErrorKind::UnexpectedEOF, span: Span::from(0..0) })
         );
 
         assert_eq!(parser.pos(), 0);
@@ -1143,21 +1076,13 @@ mod tests {
 
         assert_eq!(
             parser.parse_number(),
-            Err(ParseError {
-                span: Span::from(0..11),
-                kind: ParseErrorKind::InvalidNumberTooLong
-            })
+            Err(ParseError { span: Span::from(0..11), kind: ParseErrorKind::InvalidNumberTooLong })
         );
     }
 
     #[test]
     fn parser_parse_number_ok() {
-        for (src, value) in [
-            ("0", 0),
-            ("123", 123),
-            ("000123", 123),
-            ("9876543210", 9876543210),
-        ] {
+        for (src, value) in [("0", 0), ("123", 123), ("000123", 123), ("9876543210", 9876543210)] {
             let mut parser = Parser::new(src);
 
             assert_eq!(
@@ -1183,10 +1108,7 @@ mod tests {
 
         assert_eq!(
             parser.parse_atomic_expr(),
-            Err(ParseError {
-                kind: ParseErrorKind::UnexpectedChar,
-                span: Span::from(0..3)
-            })
+            Err(ParseError { kind: ParseErrorKind::UnexpectedChar, span: Span::from(0..3) })
         );
 
         assert_eq!(parser.pos(), 0);
@@ -1198,10 +1120,7 @@ mod tests {
 
         assert_eq!(
             parser.parse_atomic_expr(),
-            Err(ParseError {
-                kind: ParseErrorKind::UnexpectedNewLine,
-                span: Span::from(0..1)
-            })
+            Err(ParseError { kind: ParseErrorKind::UnexpectedNewLine, span: Span::from(0..1) })
         );
 
         assert_eq!(parser.pos(), 0);
@@ -1213,10 +1132,7 @@ mod tests {
 
         assert_eq!(
             parser.parse_atomic_expr(),
-            Err(ParseError {
-                kind: ParseErrorKind::UnexpectedEOF,
-                span: Span::from(0..0)
-            })
+            Err(ParseError { kind: ParseErrorKind::UnexpectedEOF, span: Span::from(0..0) })
         );
 
         assert_eq!(parser.pos(), 0);
@@ -1274,10 +1190,7 @@ mod tests {
                         (ExprBinOp::Sub, atomic_num(3, Span::from(5..6))),
                         (ExprBinOp::Mul, atomic_num(4, Span::from(7..8))),
                         (ExprBinOp::Div, atomic_num(5, Span::from(9..10))),
-                        (
-                            ExprBinOp::HighDiv,
-                            atomic_num(6, Span::from(12..13)),
-                        ),
+                        (ExprBinOp::HighDiv, atomic_num(6, Span::from(12..13))),
                         (ExprBinOp::Colon, atomic_num(7, Span::from(14..15))),
                     ]
                     .into(),
@@ -1319,25 +1232,18 @@ mod tests {
 
         assert_eq!(
             parser.parse_f_part(),
-            Err(ParseError {
-                span: Span::from(0..2),
-                kind: ParseErrorKind::UnclosedFPart
-            })
+            Err(ParseError { span: Span::from(0..2), kind: ParseErrorKind::UnclosedFPart })
         );
     }
 
     #[test]
     fn parser_parse_f_part_ok() {
-        for (src, kind) in [
-            ("", FPartKind::Empty),
-            ("(1)", FPartKind::Expr(expr_num(1, Span::from(1..2)).into())),
-        ] {
+        for (src, kind) in
+            [("", FPartKind::Empty), ("(1)", FPartKind::Expr(expr_num(1, Span::from(1..2)).into()))]
+        {
             let mut parser = Parser::new(src);
 
-            assert_eq!(
-                parser.parse_f_part(),
-                Ok(FPart { span: Span::from(0..src.len()), kind })
-            );
+            assert_eq!(parser.parse_f_part(), Ok(FPart { span: Span::from(0..src.len()), kind }));
         }
     }
 
@@ -1368,10 +1274,7 @@ mod tests {
                 "1",
                 WValue {
                     span: Span::from(0..1),
-                    parts: vec![(
-                        expr_num(1, Span::from(0..1)),
-                        fpart_empty(Span::from(1..1)),
-                    )],
+                    parts: vec![(expr_num(1, Span::from(0..1)), fpart_empty(Span::from(1..1)))],
                 },
             ),
             (
@@ -1380,10 +1283,7 @@ mod tests {
                     span: Span::from(0..4),
                     parts: vec![(
                         expr_num(1, Span::from(0..1)),
-                        fpart_expr(
-                            expr_num(2, Span::from(2..3)),
-                            Span::from(1..4),
-                        ),
+                        fpart_expr(expr_num(2, Span::from(2..3)), Span::from(1..4)),
                     )],
                 },
             ),
@@ -1394,17 +1294,11 @@ mod tests {
                     parts: vec![
                         (
                             expr_num(1, Span::from(0..1)),
-                            fpart_expr(
-                                expr_num(2, Span::from(2..3)),
-                                Span::from(1..4),
-                            ),
+                            fpart_expr(expr_num(2, Span::from(2..3)), Span::from(1..4)),
                         ),
                         (
                             expr_num(3, Span::from(5..6)),
-                            fpart_expr(
-                                expr_num(4, Span::from(7..8)),
-                                Span::from(6..9),
-                            ),
+                            fpart_expr(expr_num(4, Span::from(7..8)), Span::from(6..9)),
                         ),
                     ],
                 },
@@ -1427,10 +1321,7 @@ mod tests {
 
         assert_eq!(
             parser.parse_literal_constant(),
-            Err(ParseError {
-                kind: ParseErrorKind::UnexpectedChar,
-                span: Span::from(0..3)
-            })
+            Err(ParseError { kind: ParseErrorKind::UnexpectedChar, span: Span::from(0..3) })
         );
 
         assert_eq!(parser.pos(), 0);
@@ -1442,10 +1333,7 @@ mod tests {
 
         assert_eq!(
             parser.parse_literal_constant(),
-            Err(ParseError {
-                kind: ParseErrorKind::UnexpectedNewLine,
-                span: Span::from(0..1)
-            })
+            Err(ParseError { kind: ParseErrorKind::UnexpectedNewLine, span: Span::from(0..1) })
         );
 
         assert_eq!(parser.pos(), 0);
@@ -1457,10 +1345,7 @@ mod tests {
 
         assert_eq!(
             parser.parse_literal_constant(),
-            Err(ParseError {
-                kind: ParseErrorKind::UnexpectedEOF,
-                span: Span::from(0..0)
-            })
+            Err(ParseError { kind: ParseErrorKind::UnexpectedEOF, span: Span::from(0..0) })
         );
 
         assert_eq!(parser.pos(), 0);
@@ -1517,10 +1402,7 @@ mod tests {
 
         assert_eq!(
             parser.parse_alf_string(),
-            Err(ParseError {
-                kind: ParseErrorKind::UnexpectedChar,
-                span: Span::from(0..3)
-            })
+            Err(ParseError { kind: ParseErrorKind::UnexpectedChar, span: Span::from(0..3) })
         );
 
         assert_eq!(parser.pos(), 0);
@@ -1532,10 +1414,7 @@ mod tests {
 
         assert_eq!(
             parser.parse_alf_string(),
-            Err(ParseError {
-                kind: ParseErrorKind::UnexpectedNewLine,
-                span: Span::from(0..1)
-            })
+            Err(ParseError { kind: ParseErrorKind::UnexpectedNewLine, span: Span::from(0..1) })
         );
 
         assert_eq!(parser.pos(), 0);
@@ -1547,10 +1426,7 @@ mod tests {
 
         assert_eq!(
             parser.parse_alf_string(),
-            Err(ParseError {
-                kind: ParseErrorKind::UnexpectedEOF,
-                span: Span::from(0..0)
-            })
+            Err(ParseError { kind: ParseErrorKind::UnexpectedEOF, span: Span::from(0..0) })
         );
 
         assert_eq!(parser.pos(), 0);
@@ -1563,10 +1439,7 @@ mod tests {
 
             assert_eq!(
                 parser.parse_alf_string(),
-                Err(ParseError {
-                    span: Span::from(0..1),
-                    kind: ParseErrorKind::UnclosedAlfString
-                })
+                Err(ParseError { span: Span::from(0..1), kind: ParseErrorKind::UnclosedAlfString })
             );
         }
     }
@@ -1579,9 +1452,7 @@ mod tests {
             parser.parse_alf_string(),
             Err(ParseError {
                 span: Span::from(0..9),
-                kind: ParseErrorKind::InvalidAlfStringBadChar(Span::from(
-                    2..3
-                ))
+                kind: ParseErrorKind::InvalidAlfStringBadChar(Span::from(2..3))
             })
         );
     }
@@ -1602,10 +1473,7 @@ mod tests {
     #[test]
     fn parser_parse_alf_string_ok() {
         for (src, alf_string) in [
-            (
-                "\"\"",
-                AlfString { chars: [Char::Space; 5], span: Span::from(0..2) },
-            ),
+            ("\"\"", AlfString { chars: [Char::Space; 5], span: Span::from(0..2) }),
             (
                 "\"ABCDE\"",
                 AlfString {
@@ -1646,16 +1514,12 @@ mod tests {
 
     #[test]
     fn parser_parse_index_part_ok() {
-        for (src, kind) in [
-            ("", IPartKind::Empty),
-            (",1", IPartKind::Expr(expr_num(1, Span::from(1..2)).into())),
-        ] {
+        for (src, kind) in
+            [("", IPartKind::Empty), (",1", IPartKind::Expr(expr_num(1, Span::from(1..2)).into()))]
+        {
             let mut parser = Parser::new(src);
 
-            assert_eq!(
-                parser.parse_i_part(),
-                Ok(IPart { span: Span::from(0..src.len()), kind })
-            );
+            assert_eq!(parser.parse_i_part(), Ok(IPart { span: Span::from(0..src.len()), kind }));
         }
     }
 
@@ -1677,10 +1541,7 @@ mod tests {
                 "=1=",
                 APart {
                     span: Span::from(0..3),
-                    kind: APartKind::LiteralConstant(Box::new(w_value_num(
-                        1,
-                        Span::from(1..2),
-                    ))),
+                    kind: APartKind::LiteralConstant(Box::new(w_value_num(1, Span::from(1..2)))),
                 },
             ),
             (
@@ -1702,10 +1563,7 @@ mod tests {
                     kind: APartKind::Expr(Box::new(Expr {
                         span: Span::from(0..3),
                         sign: None,
-                        head: atomic_sym(
-                            nonlocal_sym("DEF"),
-                            Span::from(0..3),
-                        ),
+                        head: atomic_sym(nonlocal_sym("DEF"), Span::from(0..3)),
                         tail: vec![],
                     })),
                 },
@@ -1717,23 +1575,14 @@ mod tests {
                     kind: APartKind::Expr(Box::new(Expr {
                         span: Span::from(0..7),
                         sign: None,
-                        head: atomic_sym(
-                            nonlocal_sym("UNDEF"),
-                            Span::from(0..5),
-                        ),
-                        tail: vec![(
-                            ExprBinOp::Add,
-                            atomic_num(0, Span::from(6..7)),
-                        )],
+                        head: atomic_sym(nonlocal_sym("UNDEF"), Span::from(0..5)),
+                        tail: vec![(ExprBinOp::Add, atomic_num(0, Span::from(6..7)))],
                     })),
                 },
             ),
             (
                 "UNDEF",
-                APart {
-                    span: Span::from(0..5),
-                    kind: APartKind::FutureRef(nonlocal_sym("UNDEF")),
-                },
+                APart { span: Span::from(0..5), kind: APartKind::FutureRef(nonlocal_sym("UNDEF")) },
             ),
             (
                 "1B",
@@ -1759,13 +1608,7 @@ mod tests {
                     })),
                 },
             ),
-            (
-                "1F",
-                APart {
-                    span: Span::from(0..2),
-                    kind: APartKind::FutureRef(local_sym(1)),
-                },
-            ),
+            ("1F", APart { span: Span::from(0..2), kind: APartKind::FutureRef(local_sym(1)) }),
             ("", APart { span: Span::from(0..0), kind: APartKind::Empty }),
         ] {
             let mut parser = Parser::new(src);
@@ -1811,10 +1654,7 @@ mod tests {
 
             assert_eq!(
                 parser.parse_op_address(),
-                Err(ParseError {
-                    span: Span::from(0..src.len()),
-                    kind: ParseErrorKind::InvalidOp
-                })
+                Err(ParseError { span: Span::from(0..src.len()), kind: ParseErrorKind::InvalidOp })
             );
         }
     }
@@ -1847,10 +1687,7 @@ mod tests {
                 "ORIG \t0",
                 OpAddress {
                     span: Span::from(0..7),
-                    kind: OpAddressKind::Orig(w_value_num(
-                        0,
-                        Span::from(6..7),
-                    )),
+                    kind: OpAddressKind::Orig(w_value_num(0, Span::from(6..7))),
                 },
             ),
             (
@@ -1871,24 +1708,15 @@ mod tests {
                         op: Op::MUL,
                         a_part: APart {
                             span: Span::from(6..7),
-                            kind: APartKind::Expr(Box::new(expr_num(
-                                0,
-                                Span::from(6..7),
-                            ))),
+                            kind: APartKind::Expr(Box::new(expr_num(0, Span::from(6..7)))),
                         },
                         i_part: IPart {
                             span: Span::from(7..9),
-                            kind: IPartKind::Expr(Box::new(expr_num(
-                                1,
-                                Span::from(8..9),
-                            ))),
+                            kind: IPartKind::Expr(Box::new(expr_num(1, Span::from(8..9)))),
                         },
                         f_part: FPart {
                             span: Span::from(9..12),
-                            kind: FPartKind::Expr(Box::new(expr_num(
-                                2,
-                                Span::from(10..11),
-                            ))),
+                            kind: FPartKind::Expr(Box::new(expr_num(2, Span::from(10..11)))),
                         },
                     }),
                 },
@@ -1965,16 +1793,10 @@ mod tests {
             (
                 "1H EQU 0 comment",
                 Line {
-                    loc: Some(Loc {
-                        span: Span::from(0..2),
-                        symbol: local_sym(1),
-                    }),
+                    loc: Some(Loc { span: Span::from(0..2), symbol: local_sym(1) }),
                     op_address: OpAddress {
                         span: Span::from(3..8),
-                        kind: OpAddressKind::Equ(w_value_num(
-                            0,
-                            Span::from(7..8),
-                        )),
+                        kind: OpAddressKind::Equ(w_value_num(0, Span::from(7..8))),
                     },
                     span: Span::from(0..16),
                 },
@@ -1982,16 +1804,10 @@ mod tests {
             (
                 "SY EQU 0 comment",
                 Line {
-                    loc: Some(Loc {
-                        span: Span::from(0..2),
-                        symbol: nonlocal_sym("SY"),
-                    }),
+                    loc: Some(Loc { span: Span::from(0..2), symbol: nonlocal_sym("SY") }),
                     op_address: OpAddress {
                         span: Span::from(3..8),
-                        kind: OpAddressKind::Equ(w_value_num(
-                            0,
-                            Span::from(7..8),
-                        )),
+                        kind: OpAddressKind::Equ(w_value_num(0, Span::from(7..8))),
                     },
                     span: Span::from(0..16),
                 },
@@ -2002,10 +1818,7 @@ mod tests {
                     loc: None,
                     op_address: OpAddress {
                         span: Span::from(3..8),
-                        kind: OpAddressKind::Equ(w_value_num(
-                            0,
-                            Span::from(7..8),
-                        )),
+                        kind: OpAddressKind::Equ(w_value_num(0, Span::from(7..8))),
                     },
                     span: Span::from(0..16),
                 },
@@ -2024,14 +1837,8 @@ mod tests {
         assert_eq!(
             parser.parse_ast(),
             Err(vec![
-                ParseError {
-                    span: Span::from(0..2),
-                    kind: ParseErrorKind::InvalidLocalSymbol
-                },
-                ParseError {
-                    span: Span::from(21..24),
-                    kind: ParseErrorKind::InvalidOp
-                }
+                ParseError { span: Span::from(0..2), kind: ParseErrorKind::InvalidLocalSymbol },
+                ParseError { span: Span::from(21..24), kind: ParseErrorKind::InvalidOp }
             ])
         );
 
@@ -2145,10 +1952,7 @@ mod tests {
         ] {
             assert_eq!(
                 Parser::new(src).parse_line(),
-                Err(ParseError {
-                    span,
-                    kind: ParseErrorKind::UnexpectedNewLine
-                }),
+                Err(ParseError { span, kind: ParseErrorKind::UnexpectedNewLine }),
                 "{src:?}"
             );
         }
@@ -2160,10 +1964,7 @@ mod tests {
 
         assert_eq!(
             parser.parse_alf_string(),
-            Err(ParseError {
-                span: Span::from(0..3),
-                kind: ParseErrorKind::UnclosedAlfString
-            })
+            Err(ParseError { span: Span::from(0..3), kind: ParseErrorKind::UnclosedAlfString })
         );
 
         assert_eq!(parser.pos(), 3);
@@ -2182,15 +1983,9 @@ mod tests {
             let crlf = lf.replace('\n', "\r\n");
             let describe = |src: &str| {
                 let (ast, errors) = Parser::new(src).parse();
-                let lines: Vec<_> = ast
-                    .lines
-                    .iter()
-                    .map(|line| src[line.span].to_string())
-                    .collect();
-                let errors: Vec<_> = errors
-                    .iter()
-                    .map(|error| error.kind.to_string())
-                    .collect();
+                let lines: Vec<_> =
+                    ast.lines.iter().map(|line| src[line.span].to_string()).collect();
+                let errors: Vec<_> = errors.iter().map(|error| error.kind.to_string()).collect();
 
                 (lines, errors)
             };

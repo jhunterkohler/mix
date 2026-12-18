@@ -80,12 +80,7 @@ const WORD_MIN: i128 = -WORD_MAX;
 /// Parse a ranged, unsuffixed, integer. The max is used for bounding (since
 /// signs are not supported), but both min and max are used for error
 /// reporting.
-fn parse_ranged_int(
-    input: ParseStream,
-    name: &str,
-    min: i128,
-    max: i128,
-) -> Result<LitInt> {
+fn parse_ranged_int(input: ParseStream, name: &str, min: i128, max: i128) -> Result<LitInt> {
     let NoSuffixInt { lit } = input.parse()?;
     // This value can't actually be negative as signs aren't included in the
     // `LitInt` syntax.
@@ -96,9 +91,7 @@ fn parse_ranged_int(
     } else {
         Err(Error::new_spanned(
             lit,
-            format!(
-                "literal value '{val}' out of range of {name} ({min}..={max})"
-            ),
+            format!("literal value '{val}' out of range of {name} ({min}..={max})"),
         ))
     }
 }
@@ -217,14 +210,12 @@ struct ByteLitList<const N: usize> {
 
 impl<const N: usize> Parse for ByteLitList<N> {
     fn parse(input: ParseStream) -> Result<Self> {
-        let parts: Punctuated<ByteLit, Token![,]> =
-            Punctuated::parse_terminated(input)?;
+        let parts: Punctuated<ByteLit, Token![,]> = Punctuated::parse_terminated(input)?;
 
         if parts.len() == N {
             Ok(Self { parts })
         } else {
-            let span =
-                parts.first().map_or_else(Span::call_site, |bl| bl.lit.span());
+            let span = parts.first().map_or_else(Span::call_site, |bl| bl.lit.span());
 
             Err(Error::new(span, format!("expected {N} bytes")))
         }
@@ -245,11 +236,7 @@ struct SignedByteLitList<const N: usize> {
 
 impl<const N: usize> Parse for SignedByteLitList<N> {
     fn parse(input: ParseStream) -> Result<Self> {
-        Ok(Self {
-            sign: input.parse()?,
-            sep: input.parse()?,
-            parts: input.parse()?,
-        })
+        Ok(Self { sign: input.parse()?, sep: input.parse()?, parts: input.parse()? })
     }
 }
 
@@ -297,9 +284,7 @@ pub enum ShortLit {
 
 impl Parse for ShortLit {
     fn parse(input: ParseStream) -> Result<Self> {
-        if (input.peek(Token![-]) || input.peek(Token![+]))
-            && input.peek2(Token![,])
-        {
+        if (input.peek(Token![-]) || input.peek(Token![+])) && input.peek2(Token![,]) {
             input.parse().map(ShortLit::Bytes)
         } else {
             input.parse().map(ShortLit::Int)
@@ -347,9 +332,7 @@ pub enum WordLit {
 
 impl Parse for WordLit {
     fn parse(input: ParseStream) -> Result<Self> {
-        if (input.peek(Token![-]) || input.peek(Token![+]))
-            && input.peek2(Token![,])
-        {
+        if (input.peek(Token![-]) || input.peek(Token![+])) && input.peek2(Token![,]) {
             input.parse().map(WordLit::Bytes)
         } else {
             input.parse().map(WordLit::Int)
@@ -496,8 +479,7 @@ mod tests {
 
         for left in 0..=9 {
             for right in 0..=9 {
-                let expected =
-                    valid.iter().any(|&(_, l, r)| (l, r) == (left, right));
+                let expected = valid.iter().any(|&(_, l, r)| (l, r) == (left, right));
                 let src = format!("{left}:{right}");
                 let parsed = syn::parse_str::<FieldLit>(&src);
 

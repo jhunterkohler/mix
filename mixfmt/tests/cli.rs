@@ -26,22 +26,14 @@ fn print_help() {
 
 #[test]
 fn format_primes_from_stdin() {
-    mixfmt_cmd()
-        .write_stdin(PRIMES_UNFORMATTED)
-        .assert()
-        .success()
-        .stdout(PRIMES_FORMATTED);
+    mixfmt_cmd().write_stdin(PRIMES_UNFORMATTED).assert().success().stdout(PRIMES_FORMATTED);
 }
 
 #[test]
 fn format_primes_from_file() {
     let tmp = make_tmpfile(PRIMES_UNFORMATTED);
 
-    mixfmt_cmd()
-        .args([tmp.path()])
-        .assert()
-        .success()
-        .stdout(PRIMES_FORMATTED);
+    mixfmt_cmd().args([tmp.path()]).assert().success().stdout(PRIMES_FORMATTED);
 }
 
 #[test]
@@ -65,33 +57,19 @@ fn check_unformatted_primes_from_file() {
 
 #[test]
 fn check_unformatted_primes_from_stdin() {
-    mixfmt_cmd()
-        .args(["-c"])
-        .write_stdin(PRIMES_UNFORMATTED)
-        .assert()
-        .success()
-        .stdout("stdin\n");
+    mixfmt_cmd().args(["-c"]).write_stdin(PRIMES_UNFORMATTED).assert().success().stdout("stdin\n");
 }
 
 #[test]
 fn check_formatted_primes_from_file() {
     let tmp = make_tmpfile(PRIMES_FORMATTED);
 
-    mixfmt_cmd()
-        .args([tmp.path().to_str().unwrap(), "-c"])
-        .assert()
-        .success()
-        .stdout("");
+    mixfmt_cmd().args([tmp.path().to_str().unwrap(), "-c"]).assert().success().stdout("");
 }
 
 #[test]
 fn check_formatted_primes_from_stdin() {
-    mixfmt_cmd()
-        .args(["-c"])
-        .write_stdin(PRIMES_FORMATTED)
-        .assert()
-        .success()
-        .stdout("");
+    mixfmt_cmd().args(["-c"]).write_stdin(PRIMES_FORMATTED).assert().success().stdout("");
 }
 
 #[test]

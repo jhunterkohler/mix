@@ -134,17 +134,11 @@ impl Bus {
         self.devices.get(unit)
     }
 
-    pub fn get_device_mut(
-        &mut self,
-        unit: DeviceUnit,
-    ) -> Option<&mut dyn Device> {
+    pub fn get_device_mut(&mut self, unit: DeviceUnit) -> Option<&mut dyn Device> {
         self.devices.get_mut(unit)
     }
 
-    pub fn take_device(
-        &mut self,
-        unit: DeviceUnit,
-    ) -> Option<Box<dyn Device>> {
+    pub fn take_device(&mut self, unit: DeviceUnit) -> Option<Box<dyn Device>> {
         self.device_ops.remove_unit(unit);
         self.devices.take(unit)
     }
@@ -158,10 +152,7 @@ impl Bus {
         self.devices.replace(unit, dev)
     }
 
-    pub fn is_device_ready(
-        &self,
-        unit: DeviceUnit,
-    ) -> Result<bool, NoDeviceError> {
+    pub fn is_device_ready(&self, unit: DeviceUnit) -> Result<bool, NoDeviceError> {
         Ok(self.devices.get(unit).ok_or(NoDeviceError)?.is_ready())
     }
 
@@ -200,8 +191,7 @@ impl Bus {
             dev.input(block);
         }
 
-        self.device_ops
-            .add_op(DeviceOp { unit, kind: DeviceOpKind::Input(range) });
+        self.device_ops.add_op(DeviceOp { unit, kind: DeviceOpKind::Input(range) });
         Ok(())
     }
 
@@ -222,8 +212,7 @@ impl Bus {
             dev.output(block);
         }
 
-        self.device_ops
-            .add_op(DeviceOp { unit, kind: DeviceOpKind::Output(range) });
+        self.device_ops.add_op(DeviceOp { unit, kind: DeviceOpKind::Output(range) });
         Ok(())
     }
 
@@ -272,9 +261,7 @@ impl Bus {
         self.check_read(src)?;
         self.check_write(dest)?;
 
-        self.memory
-            .as_mut_slice()
-            .copy_within(src.to_range_usize(), dest.start.to_usize());
+        self.memory.as_mut_slice().copy_within(src.to_range_usize(), dest.start.to_usize());
 
         Ok(())
     }
@@ -283,20 +270,14 @@ impl Bus {
         todo!();
     }
 
-    fn check_read(
-        &self,
-        range: impl Into<MemoryRange>,
-    ) -> Result<(), ReadConflictError> {
+    fn check_read(&self, range: impl Into<MemoryRange>) -> Result<(), ReadConflictError> {
         let r1 = range.into();
 
         for op in self.device_ops.iter() {
             match op.kind {
                 DeviceOpKind::Output(r2)
                     if r1.is_overlapping(&r2)
-                        && self
-                            .devices
-                            .get(op.unit)
-                            .is_some_and(|dev| !dev.is_ready()) =>
+                        && self.devices.get(op.unit).is_some_and(|dev| !dev.is_ready()) =>
                 {
                     return Err(ReadConflictError { unit: op.unit });
                 }
@@ -307,20 +288,14 @@ impl Bus {
         Ok(())
     }
 
-    fn check_write(
-        &self,
-        range: impl Into<MemoryRange>,
-    ) -> Result<(), WriteConflictError> {
+    fn check_write(&self, range: impl Into<MemoryRange>) -> Result<(), WriteConflictError> {
         let r1 = range.into();
 
         for op in self.device_ops.iter() {
             match op.kind {
                 DeviceOpKind::Input(r2) | DeviceOpKind::Output(r2)
                     if r1.is_overlapping(&r2)
-                        && self
-                            .devices
-                            .get(op.unit)
-                            .is_some_and(|dev| !dev.is_ready()) =>
+                        && self.devices.get(op.unit).is_some_and(|dev| !dev.is_ready()) =>
                 {
                     return Err(WriteConflictError { unit: op.unit });
                 }
@@ -346,29 +321,11 @@ mod tests {
         assert_eq!(ReadConflictError { unit }.to_string(), read);
         assert_eq!(WriteConflictError { unit }.to_string(), write);
 
-        assert_eq!(
-            StartInputError::from(NoDeviceError).to_string(),
-            "no device"
-        );
-        assert_eq!(
-            StartInputError::from(WriteConflictError { unit }).to_string(),
-            write
-        );
-        assert_eq!(
-            StartOutputError::from(NoDeviceError).to_string(),
-            "no device"
-        );
-        assert_eq!(
-            StartOutputError::from(ReadConflictError { unit }).to_string(),
-            read
-        );
-        assert_eq!(
-            MemMoveError::from(ReadConflictError { unit }).to_string(),
-            read
-        );
-        assert_eq!(
-            MemMoveError::from(WriteConflictError { unit }).to_string(),
-            write
-        );
+        assert_eq!(StartInputError::from(NoDeviceError).to_string(), "no device");
+        assert_eq!(StartInputError::from(WriteConflictError { unit }).to_string(), write);
+        assert_eq!(StartOutputError::from(NoDeviceError).to_string(), "no device");
+        assert_eq!(StartOutputError::from(ReadConflictError { unit }).to_string(), read);
+        assert_eq!(MemMoveError::from(ReadConflictError { unit }).to_string(), read);
+        assert_eq!(MemMoveError::from(WriteConflictError { unit }).to_string(), write);
     }
 }

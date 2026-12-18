@@ -65,21 +65,15 @@ impl<'a> ErrorReporter<'a> {
 
     /// Renders an error message with `title`, highlighting each of `labels`
     /// in the source and ending with the `footers`.
-    fn render(
-        &self,
-        title: &str,
-        labels: &[Label],
-        footers: &[Footer],
-    ) -> String {
+    fn render(&self, title: &str, labels: &[Label], footers: &[Footer]) -> String {
         let mut msg = Level::Error.title(title);
 
         if !labels.is_empty() {
-            let snippet = Snippet::source(self.src)
-                .origin(self.origin)
-                .fold(true)
-                .annotations(labels.iter().map(|label| {
-                    label.level.span(self.clamp(label.span)).label(&label.text)
-                }));
+            let snippet = Snippet::source(self.src).origin(self.origin).fold(true).annotations(
+                labels
+                    .iter()
+                    .map(|label| label.level.span(self.clamp(label.span)).label(&label.text)),
+            );
 
             msg = msg.snippet(snippet);
         }
@@ -117,14 +111,8 @@ impl<'a> ErrorReporter<'a> {
 
         match err.kind() {
             ParseErrorKind::InvalidAlfStringBadChar(bad) => self.render(
-                &format!(
-                    "invalid character in `ALF` string: `{}`",
-                    self.text(*bad)
-                ),
-                &[
-                    Label::error(*bad, "not a MIX character"),
-                    Label::info(span, "in this string"),
-                ],
+                &format!("invalid character in `ALF` string: `{}`", self.text(*bad)),
+                &[Label::error(*bad, "not a MIX character"), Label::info(span, "in this string")],
                 &[Footer::help(format!(
                     "MIX has no lowercase letters; use A-Z, 0-9, \
                      {ALF_PUNCTUATION}"
@@ -138,9 +126,7 @@ impl<'a> ErrorReporter<'a> {
                     "`ALF` string is too long",
                     &[Label::error(
                         span,
-                        format!(
-                            "{len} characters, at most {MAX_ALF_LEN} allowed"
-                        ),
+                        format!("{len} characters, at most {MAX_ALF_LEN} allowed"),
                     )],
                     &[Footer::help(
                         "an `ALF` string fills exactly one word; split \
@@ -157,17 +143,11 @@ impl<'a> ErrorReporter<'a> {
                         self.char_count(span)
                     ),
                 )],
-                &[Footer::note(format!(
-                    "the largest value a word can hold is {}",
-                    Word::MAX
-                ))],
+                &[Footer::note(format!("the largest value a word can hold is {}", Word::MAX))],
             ),
             ParseErrorKind::InvalidNumberBadChar(bad) => self.render(
                 &format!("invalid digit in number: `{}`", self.text(*bad)),
-                &[
-                    Label::error(*bad, "not a decimal digit"),
-                    Label::info(span, "in this number"),
-                ],
+                &[Label::error(*bad, "not a decimal digit"), Label::info(span, "in this number")],
                 &[],
             ),
             ParseErrorKind::InvalidLiteralConstantTooLong => self.render(
@@ -270,11 +250,7 @@ impl<'a> ErrorReporter<'a> {
             ),
             // `ParseErrorKind` is non-exhaustive: fall back to the error's
             // own message for any kind added later.
-            _ => self.render(
-                &err.to_string(),
-                &[Label::error(span, "here")],
-                &[],
-            ),
+            _ => self.render(&err.to_string(), &[Label::error(span, "here")], &[]),
         }
     }
 
@@ -317,10 +293,7 @@ impl<'a> ErrorReporter<'a> {
             ),
             AssemblyErrorKind::InvalidField { op, value } => self.render(
                 &format!("invalid field for `{op}`: {}", describe_field(*value)),
-                &[Label::error(
-                    span,
-                    format!("`{op}` does not accept this field"),
-                )],
+                &[Label::error(span, format!("`{op}` does not accept this field"))],
                 &[Footer::help(
                     "write a field as `(L:R)` with 0 ≤ L ≤ R ≤ 5, or as the \
                      single number `8*L+R`; see the operation's description \
@@ -350,25 +323,21 @@ impl<'a> ErrorReporter<'a> {
             AssemblyErrorKind::NumberOutOfRange { number } => self.render(
                 &format!("number `{number}` is too large"),
                 &[Label::error(span, "larger than a MIX word can hold")],
-                &[Footer::note(format!(
-                    "the largest value a word can hold is {}",
-                    Word::MAX
-                ))],
+                &[Footer::note(format!("the largest value a word can hold is {}", Word::MAX))],
             ),
             AssemblyErrorKind::DivisionByZero => self.render(
                 "division by zero",
                 &[Label::error(span, "this divisor evaluates to zero")],
                 &[],
             ),
-            AssemblyErrorKind::DivisionOverflow { dividend, divisor } => self
-                .render(
-                    &format!("quotient of `{dividend}//{divisor}` is too large"),
-                    &[Label::error(span, "does not fit in a word")],
-                    &[Footer::help(
-                        "`a//b` computes the quotient of `a` times the word \
+            AssemblyErrorKind::DivisionOverflow { dividend, divisor } => self.render(
+                &format!("quotient of `{dividend}//{divisor}` is too large"),
+                &[Label::error(span, "does not fit in a word")],
+                &[Footer::help(
+                    "`a//b` computes the quotient of `a` times the word \
                          size divided by `b`, so `|a|` must be less than `|b|`",
-                    )],
-                ),
+                )],
+            ),
             AssemblyErrorKind::FieldOutOfRange { value } => self.render(
                 &format!("field out of range: {}", describe_field(*value)),
                 &[Label::error(span, "this field is invalid")],
@@ -377,29 +346,21 @@ impl<'a> ErrorReporter<'a> {
                      single number `8*L+R`",
                 )],
             ),
-            AssemblyErrorKind::RedefinedNonLocalSymbol { definition, name } => {
-                self.render(
-                    &format!("symbol `{name}` is defined more than once"),
-                    &[
-                        Label::info(*definition, "first defined here"),
-                        Label::error(span, "defined again here"),
-                    ],
-                    &[Footer::help(
-                        "give one of the symbols a different name; local \
+            AssemblyErrorKind::RedefinedNonLocalSymbol { definition, name } => self.render(
+                &format!("symbol `{name}` is defined more than once"),
+                &[
+                    Label::info(*definition, "first defined here"),
+                    Label::error(span, "defined again here"),
+                ],
+                &[Footer::help(
+                    "give one of the symbols a different name; local \
                          symbols (`1H`, `2H`, ...) may be defined repeatedly",
-                    )],
-                )
-            }
-            AssemblyErrorKind::MultipleDataAtAddress {
-                address,
-                first_write,
-            } => self.render(
+                )],
+            ),
+            AssemblyErrorKind::MultipleDataAtAddress { address, first_write } => self.render(
                 &format!("address `{address}` is written more than once"),
                 &[
-                    Label::info(
-                        *first_write,
-                        format!("address `{address}` first written here"),
-                    ),
+                    Label::info(*first_write, format!("address `{address}` first written here")),
                     Label::error(span, "written again here"),
                 ],
                 &[Footer::help(
@@ -410,9 +371,7 @@ impl<'a> ErrorReporter<'a> {
             AssemblyErrorKind::InvalidLocation { value } => self.render(
                 &format!("invalid location: `{value}`"),
                 &[Label::error(span, format!("evaluates to {value}"))],
-                &[Footer::help(
-                    "the location counter must be between 0 and 4095",
-                )],
+                &[Footer::help("the location counter must be between 0 and 4095")],
             ),
             AssemblyErrorKind::InvalidEntryPoint { value } => self.render(
                 &format!("invalid entry point: `{value}`"),
@@ -425,12 +384,8 @@ impl<'a> ErrorReporter<'a> {
                     ),
                 ],
             ),
-            AssemblyErrorKind::LocationIsInvalidAddress {
-                location_counter,
-            } => self.render(
-                &format!(
-                    "cannot store data at location `{location_counter}`"
-                ),
+            AssemblyErrorKind::LocationIsInvalidAddress { location_counter } => self.render(
+                &format!("cannot store data at location `{location_counter}`"),
                 &[Label::error(span, "this line stores data")],
                 &[Footer::help(
                     "memory addresses are 0 through 3999; use `ORIG` to \
@@ -444,11 +399,7 @@ impl<'a> ErrorReporter<'a> {
             ),
             // `AssemblyErrorKind` is non-exhaustive: fall back to the error's
             // own message for any kind added later.
-            _ => self.render(
-                &err.to_string(),
-                &[Label::error(span, "here")],
-                &[],
-            ),
+            _ => self.render(&err.to_string(), &[Label::error(span, "here")], &[]),
         }
     }
 
@@ -520,9 +471,7 @@ mod tests {
         let errors = parse_errors("ABCDEFGHIJK EQU 1\n END 0\n");
 
         assert!(
-            errors
-                .iter()
-                .any(|e| e.contains("symbol `ABCDEFGHIJK` is too long")),
+            errors.iter().any(|e| e.contains("symbol `ABCDEFGHIJK` is too long")),
             "{errors:?}"
         );
     }
@@ -532,11 +481,7 @@ mod tests {
         let errors = assembly_errors(" LDA 0+FOO\n END 0\n");
 
         assert_eq!(errors.len(), 1);
-        assert!(
-            errors[0].contains("undefined symbol: `FOO`"),
-            "{}",
-            errors[0]
-        );
+        assert!(errors[0].contains("undefined symbol: `FOO`"), "{}", errors[0]);
         assert!(errors[0].contains("this symbol has no definition here"));
         assert!(errors[0].contains("= note: a symbol used by itself"));
     }
@@ -606,18 +551,13 @@ mod tests {
     fn assembly_error_invalid_field_describes_field_parts() {
         let errors = assembly_errors(" LDA 1(5:2)\n END 0\n");
 
-        assert!(
-            errors[0].contains("invalid field for `LDA`: `(5:2)` (= 42)"),
-            "{}",
-            errors[0]
-        );
+        assert!(errors[0].contains("invalid field for `LDA`: `(5:2)` (= 42)"), "{}", errors[0]);
         assert!(errors[0].contains("= help: write a field as"));
     }
 
     #[test]
     fn assembly_error_multiple_data_labels_first_and_second_write() {
-        let errors =
-            assembly_errors(" ORIG 500\n ADD 0\n ORIG 500\n SUB 0\n END 0\n");
+        let errors = assembly_errors(" ORIG 500\n ADD 0\n ORIG 500\n SUB 0\n END 0\n");
 
         assert_eq!(errors.len(), 1);
         assert!(errors[0].contains("address `500` is written more than once"));

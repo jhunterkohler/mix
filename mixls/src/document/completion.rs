@@ -19,10 +19,7 @@ struct CompletionOffsets {
 }
 
 impl CompletionOffsets {
-    fn at(
-        pos: lsp::Position,
-        offsets: &DocumentOffsets,
-    ) -> Option<CompletionOffsets> {
+    fn at(pos: lsp::Position, offsets: &DocumentOffsets) -> Option<CompletionOffsets> {
         let text_offset = offsets.position_to_offset(pos)?;
         let lineno = usize::try_from(pos.line).ok()?;
         let line_span = offsets.lineno_to_span(lineno)?;
@@ -45,17 +42,13 @@ struct CompletionLine<'a> {
 impl<'a> CompletionLine<'a> {
     fn at(text: &'a str, offsets: &CompletionOffsets) -> Self {
         let line = &text[offsets.line_span];
-        let (before_word, word, after_word) =
-            split_at_word(line, offsets.line_offset);
+        let (before_word, word, after_word) = split_at_word(line, offsets.line_offset);
 
         CompletionLine { word, before_word, after_word }
     }
 }
 
-fn split_at_word<'a>(
-    text: &'a str,
-    offset: usize,
-) -> (&'a str, &'a str, &'a str) {
+fn split_at_word<'a>(text: &'a str, offset: usize) -> (&'a str, &'a str, &'a str) {
     let start = text[..offset]
         .char_indices()
         .rev()
@@ -129,35 +122,26 @@ fn ascii_starts_with_ignore_case(text: &str, item: &str) -> bool {
     true
 }
 
-fn keyword_completion<T: Keyword>(
-    word: &str,
-) -> impl Iterator<Item = lsp::CompletionItem> {
-    T::iter()
-        .filter(|kw| ascii_starts_with_ignore_case(kw.as_str(), word))
-        .map(|kw| lsp::CompletionItem {
+fn keyword_completion<T: Keyword>(word: &str) -> impl Iterator<Item = lsp::CompletionItem> {
+    T::iter().filter(|kw| ascii_starts_with_ignore_case(kw.as_str(), word)).map(|kw| {
+        lsp::CompletionItem {
             label: kw.as_str().into(),
             kind: Some(lsp::CompletionItemKind::KEYWORD),
             documentation: Some(lsp::Documentation::String(kw.docs().into())),
             ..Default::default()
-        })
+        }
+    })
 }
 
 fn ops_completion(word: &str) -> Vec<lsp::CompletionItem> {
-    keyword_completion::<asm::Op>(word)
-        .chain(keyword_completion::<asm::PseudoOp>(word))
-        .collect()
+    keyword_completion::<asm::Op>(word).chain(keyword_completion::<asm::PseudoOp>(word)).collect()
 }
 
-fn symbol_completion(
-    word: &str,
-    symbols: &SymbolDb,
-) -> Vec<lsp::CompletionItem> {
+fn symbol_completion(word: &str, symbols: &SymbolDb) -> Vec<lsp::CompletionItem> {
     symbols
         .symbol_entries()
         .filter_map(|entry| match entry.symbol() {
-            Symbol::NonLocal(name)
-                if ascii_starts_with_ignore_case(name.as_str(), word) =>
-            {
+            Symbol::NonLocal(name) if ascii_starts_with_ignore_case(name.as_str(), word) => {
                 Some(lsp::CompletionItem {
                     label: name.as_str().into(),
                     kind: Some(lsp::CompletionItemKind::CONSTANT),

@@ -102,13 +102,8 @@ fn summary_prints_symbols_and_memory() {
     let ws = Workspace::new();
     ws.write("primes.mixal", PRIMES);
 
-    let out = ws
-        .mixasm()
-        .args(["--summary", "primes.mixal"])
-        .assert()
-        .success()
-        .get_output()
-        .clone();
+    let out =
+        ws.mixasm().args(["--summary", "primes.mixal"]).assert().success().get_output().clone();
     let stdout = String::from_utf8(out.stdout).unwrap();
 
     assert!(stdout.contains("** Symbol Table"), "{stdout}");
@@ -139,11 +134,7 @@ fn unwritable_output_path_fails() {
     let ws = Workspace::new();
     ws.write("primes.mixal", PRIMES);
 
-    let stderr = stderr_of(ws.mixasm().args([
-        "primes.mixal",
-        "-o",
-        "missing-dir/out.mix",
-    ]));
+    let stderr = stderr_of(ws.mixasm().args(["primes.mixal", "-o", "missing-dir/out.mix"]));
 
     assert!(stderr.contains("Failed to write to output file"), "{stderr}");
 }
@@ -155,10 +146,7 @@ fn parse_error_is_reported_with_location() {
 
     let stderr = stderr_of(ws.mixasm().arg("bad.mixal"));
 
-    assert!(
-        stderr.contains("error: symbol `ABCDEFGHIJK` is too long"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("error: symbol `ABCDEFGHIJK` is too long"), "{stderr}");
     assert!(stderr.contains("bad.mixal:2:"), "{stderr}");
     assert!(stderr.contains("11 characters, at most 10 allowed"), "{stderr}");
     assert!(stderr.contains("Could not finish assembly"), "{stderr}");
@@ -168,10 +156,7 @@ fn parse_error_is_reported_with_location() {
 #[test]
 fn every_parse_error_is_reported() {
     let ws = Workspace::new();
-    ws.write(
-        "bad.mixal",
-        "A EQU 1234567890123\nB EQU \"TOOLONGSTR\"\n END 0\n",
-    );
+    ws.write("bad.mixal", "A EQU 1234567890123\nB EQU \"TOOLONGSTR\"\n END 0\n");
 
     let stderr = stderr_of(ws.mixasm().arg("bad.mixal"));
 
@@ -198,10 +183,7 @@ fn redefined_symbol_labels_both_definitions() {
 
     let stderr = stderr_of(ws.mixasm().arg("bad.mixal"));
 
-    assert!(
-        stderr.contains("symbol `A` is defined more than once"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("symbol `A` is defined more than once"), "{stderr}");
     assert!(stderr.contains("first defined here"), "{stderr}");
     assert!(stderr.contains("defined again here"), "{stderr}");
 }
@@ -338,10 +320,7 @@ fn example_files_report_the_errors_they_demonstrate() {
         let stderr = stderr_of(ws.mixasm().arg(&path).args(["-o", "out.mix"]));
 
         for text in *expected {
-            assert!(
-                stderr.contains(text),
-                "{name}: missing {text:?}\n{stderr}"
-            );
+            assert!(stderr.contains(text), "{name}: missing {text:?}\n{stderr}");
         }
 
         assert!(!ws.exists("out.mix"), "{name} wrote output");

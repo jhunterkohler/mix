@@ -17,11 +17,7 @@ fn pack_udword(hi: Word, lo: Word) -> u64 {
 /// Unpack an unsigned double word. Uses `hi_signbit` and `lo_signbit` as the
 /// high and low sign bits, respectively. Masks out extraneous bits in the
 /// double word.
-fn unpack_udword(
-    hi_signbit: u32,
-    lo_signbit: u32,
-    value: u64,
-) -> (Word, Word) {
+fn unpack_udword(hi_signbit: u32, lo_signbit: u32, value: u64) -> (Word, Word) {
     debug_assert_eq!(hi_signbit & !Word::SIGN_MASK, 0);
     debug_assert_eq!(lo_signbit & !Word::SIGN_MASK, 0);
 
@@ -417,11 +413,7 @@ pub fn slc(ra: Word, rx: Word, bytes: u32) -> (Word, Word) {
     let rbits = 60 - lbits;
     let uval = pack_udword(ra, rx);
 
-    unpack_udword(
-        ra.mask_sign(),
-        rx.mask_sign(),
-        uval << lbits | uval >> rbits,
-    )
+    unpack_udword(ra.mask_sign(), rx.mask_sign(), uval << lbits | uval >> rbits)
 }
 
 /// MIX shift right circular.
@@ -458,11 +450,7 @@ pub fn src(ra: Word, rx: Word, bytes: u32) -> (Word, Word) {
     let lbits = 60 - rbits;
     let uval = pack_udword(ra, rx);
 
-    unpack_udword(
-        ra.mask_sign(),
-        rx.mask_sign(),
-        uval << lbits | uval >> rbits,
-    )
+    unpack_udword(ra.mask_sign(), rx.mask_sign(), uval << lbits | uval >> rbits)
 }
 
 /// MIX convert to numeric.
@@ -746,18 +734,10 @@ pub fn fix(_ra: Word) -> (Word, bool) {
 
 /// MIX shift left AX binary.
 pub fn slb(ra: Word, rx: Word, bits: u32) -> (Word, Word) {
-    unpack_udword(
-        ra.mask_sign(),
-        rx.mask_sign(),
-        pack_udword(ra, rx).unbounded_shl(bits),
-    )
+    unpack_udword(ra.mask_sign(), rx.mask_sign(), pack_udword(ra, rx).unbounded_shl(bits))
 }
 
 /// MIX shift right AX binary.
 pub fn srb(ra: Word, rx: Word, bits: u32) -> (Word, Word) {
-    unpack_udword(
-        ra.mask_sign(),
-        rx.mask_sign(),
-        pack_udword(ra, rx).unbounded_shr(bits),
-    )
+    unpack_udword(ra.mask_sign(), rx.mask_sign(), pack_udword(ra, rx).unbounded_shr(bits))
 }

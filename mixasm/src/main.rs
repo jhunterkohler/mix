@@ -35,16 +35,15 @@ fn do_parse(config: &Config) -> anyhow::Result<Ast> {
 }
 
 fn do_assemble(config: &Config, ast: &Ast) -> anyhow::Result<Program> {
-    assemble(ast, &config.source, Some(config.source_path_abs.clone()))
-        .map_err(|errors| {
-            let reporter = config.make_error_reporter();
+    assemble(ast, &config.source, Some(config.source_path_abs.clone())).map_err(|errors| {
+        let reporter = config.make_error_reporter();
 
-            for err in &errors {
-                reporter.report_assembly_error(err);
-            }
+        for err in &errors {
+            reporter.report_assembly_error(err);
+        }
 
-            could_not_finish(errors.len())
-        })
+        could_not_finish(errors.len())
+    })
 }
 
 fn do_output(config: &Config, program: &mut Program) -> anyhow::Result<()> {
@@ -52,10 +51,7 @@ fn do_output(config: &Config, program: &mut Program) -> anyhow::Result<()> {
     program.encode(&mut buf).unwrap();
 
     fs::write(&config.output_path, buf).with_context(|| {
-        format!(
-            "Failed to write to output file '{}'.",
-            config.output_path.display()
-        )
+        format!("Failed to write to output file '{}'.", config.output_path.display())
     })
 }
 

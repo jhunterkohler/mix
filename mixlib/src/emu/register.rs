@@ -206,9 +206,6 @@ mod tests {
 
     #[test]
     fn try_from_reg_error_display() {
-        assert_eq!(
-            TryFromRegError(()).to_string(),
-            "invalid register conversion"
-        );
+        assert_eq!(TryFromRegError(()).to_string(), "invalid register conversion");
     }
 }

@@ -96,17 +96,11 @@ impl Machine {
         self.bus.get_device(unit)
     }
 
-    pub fn get_device_mut(
-        &mut self,
-        unit: DeviceUnit,
-    ) -> Option<&mut dyn Device> {
+    pub fn get_device_mut(&mut self, unit: DeviceUnit) -> Option<&mut dyn Device> {
         self.bus.get_device_mut(unit)
     }
 
-    pub fn take_device(
-        &mut self,
-        unit: DeviceUnit,
-    ) -> Option<Box<dyn Device>> {
+    pub fn take_device(&mut self, unit: DeviceUnit) -> Option<Box<dyn Device>> {
         self.bus.take_device(unit)
     }
 

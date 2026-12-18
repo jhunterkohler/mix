@@ -87,9 +87,7 @@ impl fmt::Display for Sign {
 /// Though a MIX byte can vary in size by its formal definition, we fix our
 /// implementation to a 6 bit binary byte for simplicity.
 #[repr(transparent)]
-#[derive(
-    Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default,
-)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
 pub struct Byte(u8);
 
 impl Byte {
@@ -292,11 +290,7 @@ impl Short {
     /// assert_eq!(Short::NEG_ZERO.to_i16(), 0);
     /// ```
     pub const fn to_i16(self) -> i16 {
-        if self.mask_sign() == 0 {
-            self.0 as i16
-        } else {
-            -(self.mask_value() as i16)
-        }
+        if self.mask_sign() == 0 { self.0 as i16 } else { -(self.mask_value() as i16) }
     }
 
     /// Converts a `i16` to a [`Short`].
@@ -397,10 +391,7 @@ impl Short {
     ///     short!(-10)
     /// );
     /// ```
-    pub const unsafe fn from_sign_u16_unchecked(
-        sign: Sign,
-        magnitude: u16,
-    ) -> Self {
+    pub const unsafe fn from_sign_u16_unchecked(sign: Sign, magnitude: u16) -> Self {
         debug_assert!(magnitude <= Self::VALUE_MASK);
         Self((sign as u16) << Self::BITS | magnitude)
     }
@@ -419,8 +410,7 @@ impl Short {
     /// ```
     pub const fn from_sign_bytes(sign: Sign, bytes: [Byte; 2]) -> Self {
         let sign_bit = (sign as u16) << Self::BITS;
-        let value_bits =
-            (bytes[0].0 as u16) << Byte::BITS | (bytes[1].0 as u16);
+        let value_bits = (bytes[0].0 as u16) << Byte::BITS | (bytes[1].0 as u16);
 
         Self(sign_bit | value_bits)
     }
@@ -795,11 +785,7 @@ impl Hash for Short {
 
 impl fmt::Display for Short {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.pad_integral(
-            self.mask_sign() == 0,
-            "",
-            &self.mask_value().to_string(),
-        )
+        f.pad_integral(self.mask_sign() == 0, "", &self.mask_value().to_string())
     }
 }
 
@@ -814,11 +800,7 @@ impl Decode for Short {
         const BAD_BITS: u16 = !(Short::SIGN_MASK | Short::VALUE_MASK);
 
         let repr = u16::decode(r)?;
-        if repr & BAD_BITS == 0 {
-            Ok(Self(repr))
-        } else {
-            Err(EncodingError(()).into())
-        }
+        if repr & BAD_BITS == 0 { Ok(Self(repr)) } else { Err(EncodingError(()).into()) }
     }
 }
 
@@ -859,11 +841,7 @@ impl Word {
     /// assert_eq!(Word::NEG_ZERO.to_i32(), 0);
     /// ```
     pub const fn to_i32(self) -> i32 {
-        if self.mask_sign() == 0 {
-            self.0 as i32
-        } else {
-            -(self.mask_value() as i32)
-        }
+        if self.mask_sign() == 0 { self.0 as i32 } else { -(self.mask_value() as i32) }
     }
 
     /// Converts a `i32` to a [`Word`].
@@ -967,10 +945,7 @@ impl Word {
     ///     word!(-12)
     /// );
     /// ```
-    pub const unsafe fn from_sign_u32_unchecked(
-        sign: Sign,
-        magnitude: u32,
-    ) -> Self {
+    pub const unsafe fn from_sign_u32_unchecked(sign: Sign, magnitude: u32) -> Self {
         debug_assert!(magnitude <= Self::VALUE_MASK);
         Self(((sign as u32) << Self::BITS) | magnitude)
     }
@@ -1313,8 +1288,7 @@ impl Word {
     /// ```
     pub const fn with_load(self, field_spec: FieldSpec) -> Self {
         let masks = field_spec.masks();
-        let sign_bit =
-            if field_spec.includes_sign() { self.mask_sign() } else { 0 };
+        let sign_bit = if field_spec.includes_sign() { self.mask_sign() } else { 0 };
         let value_bits = (self.0 & masks.bit_mask) >> masks.bit_offset;
 
         Self(sign_bit | value_bits)
@@ -1340,14 +1314,10 @@ impl Word {
     /// ```
     pub const fn with_store(self, value: Self, field_spec: FieldSpec) -> Self {
         let masks = field_spec.masks();
-        let sign_bit = if field_spec.includes_sign() {
-            value.mask_sign()
-        } else {
-            self.mask_sign()
-        };
+        let sign_bit =
+            if field_spec.includes_sign() { value.mask_sign() } else { self.mask_sign() };
 
-        let new_value_bits =
-            (value.mask_value() << masks.bit_offset) & masks.bit_mask;
+        let new_value_bits = (value.mask_value() << masks.bit_offset) & masks.bit_mask;
 
         let old_value_bits = self.mask_value() & !masks.bit_mask;
 
@@ -1479,8 +1449,7 @@ impl_int_repr! {
 
 impl From<Short> for Word {
     fn from(value: Short) -> Self {
-        let sign_bit =
-            (value.mask_sign() as u32) << (Self::BITS - Short::BITS);
+        let sign_bit = (value.mask_sign() as u32) << (Self::BITS - Short::BITS);
         let value_bits = value.mask_value() as u32;
 
         Self(sign_bit | value_bits)
@@ -1523,11 +1492,7 @@ impl Hash for Word {
 
 impl fmt::Display for Word {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.pad_integral(
-            self.mask_sign() == 0,
-            "",
-            &self.mask_value().to_string(),
-        )
+        f.pad_integral(self.mask_sign() == 0, "", &self.mask_value().to_string())
     }
 }
 
@@ -1540,11 +1505,7 @@ impl Encode for Word {
 impl Decode for Word {
     fn decode<R: io::Read>(r: R) -> io::Result<Self> {
         let repr = u32::decode(r)?;
-        if repr & !Self::MASK == 0 {
-            Ok(Self(repr))
-        } else {
-            Err(EncodingError(()).into())
-        }
+        if repr & !Self::MASK == 0 { Ok(Self(repr)) } else { Err(EncodingError(()).into()) }
     }
 }
 
@@ -1555,9 +1516,7 @@ impl Decode for Word {
 /// byte MIX number. It is used often to represent values that can potentially
 /// be memory addresses, but not always.
 #[repr(transparent)]
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default, Hash,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default, Hash)]
 pub struct LocationCounter(u16);
 
 impl LocationCounter {
@@ -1576,11 +1535,7 @@ impl LocationCounter {
 
     /// Converts a `usize` to [`MemoryAddress`].
     pub const fn from_usize(value: usize) -> Option<Self> {
-        if value <= Self::MAX.to_usize() {
-            Some(Self(value as u16))
-        } else {
-            None
-        }
+        if value <= Self::MAX.to_usize() { Some(Self(value as u16)) } else { None }
     }
 
     /// Converts an `usize` to a [`LocationCounter`], ignoring validity.
@@ -1631,8 +1586,7 @@ impl Encode for LocationCounter {
 
 impl Decode for LocationCounter {
     fn decode<R: io::Read>(r: R) -> io::Result<Self> {
-        Self::from_usize(u16::decode(r)? as usize)
-            .ok_or_else(|| EncodingError(()).into())
+        Self::from_usize(u16::decode(r)? as usize).ok_or_else(|| EncodingError(()).into())
     }
 }
 
@@ -1661,10 +1615,7 @@ const FIELD_SPEC_MASKS: [Option<FieldSpecMasks>; 64] = {
                 let bit_offset = (6 - byte_right) * Byte::BITS;
                 let bit_mask = ((1 << bit_width) - 1) << bit_offset;
 
-                masks[index] = Some(FieldSpecMasks {
-                    bit_mask,
-                    bit_offset: bit_offset as u8,
-                });
+                masks[index] = Some(FieldSpecMasks { bit_mask, bit_offset: bit_offset as u8 });
             }
 
             right += 1;
@@ -1691,11 +1642,7 @@ pub struct FieldSpec {
 
 impl FieldSpec {
     pub const fn from_parts(left: u8, right: u8) -> Option<Self> {
-        if left <= right && right <= 5 {
-            Some(Self { byte: 8 * left + right })
-        } else {
-            None
-        }
+        if left <= right && right <= 5 { Some(Self { byte: 8 * left + right }) } else { None }
     }
 
     pub const fn includes_sign(self) -> bool {
@@ -1770,17 +1717,11 @@ mod tests {
 
     #[test]
     fn try_from_int_error_display() {
-        assert_eq!(
-            TryFromIntError(()).to_string(),
-            "out of range integral type conversion"
-        );
+        assert_eq!(TryFromIntError(()).to_string(), "out of range integral type conversion");
     }
 
     #[test]
     fn invalid_field_spec_error_display() {
-        assert_eq!(
-            InvalidFieldSpecError(()).to_string(),
-            "invalid field specification"
-        );
+        assert_eq!(InvalidFieldSpecError(()).to_string(), "invalid field specification");
     }
 }

@@ -100,8 +100,7 @@ impl<T> Drop for ArrayGuard<'_, T> {
 /// `[T; N]`.
 impl<T: Decode, const N: usize> Decode for [T; N] {
     fn decode<R: io::Read>(mut r: R) -> io::Result<Self> {
-        let mut buf: [MaybeUninit<T>; N] =
-            [const { MaybeUninit::uninit() }; N];
+        let mut buf: [MaybeUninit<T>; N] = [const { MaybeUninit::uninit() }; N];
         let mut guard = ArrayGuard { buf: &mut buf, init: 0 };
 
         for _ in 0..N {
@@ -150,9 +149,7 @@ macro_rules! impl_int_encoding {
     };
 }
 
-impl_int_encoding!(
-    u8, u16, u32, u64, u128, usize, i8, i16, i32, i64, i128, isize
-);
+impl_int_encoding!(u8, u16, u32, u64, u128, usize, i8, i16, i32, i64, i128, isize);
 
 /// Encodes as a single byte, `0` or `1`.
 impl Encode for bool {
@@ -186,11 +183,7 @@ impl<T: Encode> Encode for Option<T> {
 /// Decodes the tagged layout written by the [`Encode`] impl.
 impl<T: Decode> Decode for Option<T> {
     fn decode<R: io::Read>(mut r: R) -> io::Result<Self> {
-        if bool::decode(&mut r)? {
-            Ok(Some(T::decode(&mut r)?))
-        } else {
-            Ok(None)
-        }
+        if bool::decode(&mut r)? { Ok(Some(T::decode(&mut r)?)) } else { Ok(None) }
     }
 }
 
@@ -291,8 +284,7 @@ impl Encode for String {
 /// Returns an [`EncodingError`] if the decoded bytes are not valid UTF-8.
 impl Decode for String {
     fn decode<R: io::Read>(r: R) -> io::Result<Self> {
-        Self::from_utf8(Vec::<u8>::decode(r)?)
-            .map_err(|_| EncodingError(()).into())
+        Self::from_utf8(Vec::<u8>::decode(r)?).map_err(|_| EncodingError(()).into())
     }
 }
 

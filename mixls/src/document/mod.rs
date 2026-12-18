@@ -50,19 +50,13 @@ impl Document {
         }
     }
 
-    pub fn update(
-        &mut self,
-        version: i32,
-        changes: Vec<lsp::TextDocumentContentChangeEvent>,
-    ) {
+    pub fn update(&mut self, version: i32, changes: Vec<lsp::TextDocumentContentChangeEvent>) {
         if version <= self.version {
             return;
         }
 
-        let (partials, mut new_text) = match changes
-            .into_iter()
-            .rev()
-            .try_fold(Vec::new(), |mut dest, change| {
+        let (partials, mut new_text) =
+            match changes.into_iter().rev().try_fold(Vec::new(), |mut dest, change| {
                 if let Some(range) = change.range {
                     dest.push((range, change.text));
                     Ok(dest)
@@ -70,9 +64,9 @@ impl Document {
                     Err((dest, change.text))
                 }
             }) {
-            Ok(partials) => (partials, self.text.clone()),
-            Err((partials, new_text)) => (partials, new_text),
-        };
+                Ok(partials) => (partials, self.text.clone()),
+                Err((partials, new_text)) => (partials, new_text),
+            };
 
         let mut new_offsets = DocumentOffsets::new(&new_text);
         for (range, text) in partials {
@@ -110,9 +104,7 @@ impl Document {
             return Vec::new();
         };
 
-        let Some(entry) =
-            self.get_or_init_symbol_db().await.symbol_entry_at(offset)
-        else {
+        let Some(entry) = self.get_or_init_symbol_db().await.symbol_entry_at(offset) else {
             return Vec::new();
         };
 
@@ -123,44 +115,31 @@ impl Document {
             .collect()
     }
 
-    pub async fn get_definitions(
-        &self,
-        pos: lsp::Position,
-    ) -> Vec<lsp::Range> {
+    pub async fn get_definitions(&self, pos: lsp::Position) -> Vec<lsp::Range> {
         let Some(offset) = self.offsets.position_to_offset(pos) else {
             return Vec::new();
         };
 
-        let Some(entry) =
-            self.get_or_init_symbol_db().await.symbol_entry_at(offset)
-        else {
+        let Some(entry) = self.get_or_init_symbol_db().await.symbol_entry_at(offset) else {
             return Vec::new();
         };
 
         entry.definitions().map(|def| def.selection_range()).collect()
     }
 
-    pub async fn get_highlights(
-        &self,
-        pos: lsp::Position,
-    ) -> Vec<lsp::DocumentHighlight> {
+    pub async fn get_highlights(&self, pos: lsp::Position) -> Vec<lsp::DocumentHighlight> {
         let Some(offset) = self.offsets.position_to_offset(pos) else {
             return Vec::new();
         };
 
-        let Some(entry) =
-            self.get_or_init_symbol_db().await.symbol_entry_at(offset)
-        else {
+        let Some(entry) = self.get_or_init_symbol_db().await.symbol_entry_at(offset) else {
             return Vec::new();
         };
 
         entry.references().map(|sref| sref.highlight()).collect()
     }
 
-    pub async fn get_prepare_rename(
-        &self,
-        pos: lsp::Position,
-    ) -> Option<lsp::Range> {
+    pub async fn get_prepare_rename(&self, pos: lsp::Position) -> Option<lsp::Range> {
         let offset = self.offsets.position_to_offset(pos)?;
         let entry = self.get_or_init_symbol_db().await.reference_at(offset)?;
 
@@ -194,20 +173,15 @@ impl Document {
     pub async fn get_hover(&self, pos: lsp::Position) -> Option<lsp::Hover> {
         let offset = self.offsets.position_to_offset(pos)?;
 
-        self.get_or_init_hovers().await.hover_at(offset).map(|hover| {
-            lsp::Hover {
-                contents: lsp::HoverContents::Scalar(
-                    lsp::MarkedString::String(hover.contents().into()),
-                ),
-                range: Some(hover.range()),
-            }
+        self.get_or_init_hovers().await.hover_at(offset).map(|hover| lsp::Hover {
+            contents: lsp::HoverContents::Scalar(lsp::MarkedString::String(
+                hover.contents().into(),
+            )),
+            range: Some(hover.range()),
         })
     }
 
-    pub async fn get_completion(
-        &self,
-        pos: lsp::Position,
-    ) -> Option<Vec<lsp::CompletionItem>> {
+    pub async fn get_completion(&self, pos: lsp::Position) -> Option<Vec<lsp::CompletionItem>> {
         completion::document_completion(
             pos,
             &self.text,
@@ -223,11 +197,7 @@ impl Document {
     async fn get_or_init_assemble(&self) -> &DocumentAssemble {
         self.assemble
             .get_or_init(async || {
-                DocumentAssemble::new(
-                    &self.uri,
-                    &self.text,
-                    self.get_or_init_parse().await,
-                )
+                DocumentAssemble::new(&self.uri, &self.text, self.get_or_init_parse().await)
             })
             .await
     }
@@ -258,9 +228,7 @@ impl Document {
 
     async fn get_or_init_formatting(&self) -> &DocumentFormatting {
         self.formatting
-            .get_or_init(async || {
-                DocumentFormatting::new(&self.text, &self.offsets)
-            })
+            .get_or_init(async || DocumentFormatting::new(&self.text, &self.offsets))
             .await
     }
 

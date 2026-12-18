@@ -4,9 +4,7 @@ use mixlib::source::Span;
 use rangemap::RangeInclusiveMap;
 use tower_lsp_server::ls_types as lsp;
 
-use crate::document::{
-    assemble::DocumentAssemble, offsets::DocumentOffsets, parse::DocumentParse,
-};
+use crate::document::{assemble::DocumentAssemble, offsets::DocumentOffsets, parse::DocumentParse};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct DocumentHoverEntry {
@@ -75,10 +73,7 @@ impl<'a> Factory<'a> {
             self.on_line(line);
         }
 
-        DocumentHovers {
-            hovers: self.hovers,
-            hovers_lookup: self.hovers_lookup,
-        }
+        DocumentHovers { hovers: self.hovers, hovers_lookup: self.hovers_lookup }
     }
 
     fn get_program(&self) -> Option<&asm::Program> {
@@ -89,12 +84,7 @@ impl<'a> Factory<'a> {
         self.add_hover_with_range(span, span, contents);
     }
 
-    fn add_hover_with_range(
-        &mut self,
-        lookup_span: Span,
-        range_span: Span,
-        contents: String,
-    ) {
+    fn add_hover_with_range(&mut self, lookup_span: Span, range_span: Span, contents: String) {
         let index = self.hovers.len();
         let range = self.offsets.span_to_range(range_span).unwrap();
         self.hovers.push(DocumentHoverEntry { contents, range });
@@ -115,11 +105,7 @@ impl<'a> Factory<'a> {
         self.add_hover(span, contents);
     }
 
-    fn add_psuedo_op_hover(
-        &mut self,
-        opaddr: &ast::OpAddress,
-        psuedo_op: asm::PseudoOp,
-    ) {
+    fn add_psuedo_op_hover(&mut self, opaddr: &ast::OpAddress, psuedo_op: asm::PseudoOp) {
         let end = opaddr.span().start + psuedo_op.as_str().len();
         let span = opaddr.span().with_end(end);
         let contents = psuedo_op.docs().to_string();
@@ -128,12 +114,13 @@ impl<'a> Factory<'a> {
     }
 
     fn add_symbol_hover(&mut self, span: Span) {
-        if let Some(info) = self.get_program().and_then(|program| {
-            program.debug_info().symbols().iter().find(|info| {
-                info.references().contains(&span)
-                    || info.definition() == Some(span)
+        if let Some(info) =
+            self.get_program().and_then(|program| {
+                program.debug_info().symbols().iter().find(|info| {
+                    info.references().contains(&span) || info.definition() == Some(span)
+                })
             })
-        }) {
+        {
             let value = info.value();
             self.add_hover(span, format!("Symbol: value = {value}"));
         }
@@ -141,17 +128,10 @@ impl<'a> Factory<'a> {
 
     fn add_location_hover(&mut self, span: Span) {
         if let Some(info) = self.get_program().and_then(|program| {
-            program
-                .debug_info()
-                .location_literals()
-                .iter()
-                .find(|info| info.span() == span)
+            program.debug_info().location_literals().iter().find(|info| info.span() == span)
         }) {
             let value = info.value();
-            self.add_hover(
-                span,
-                format!("Location literal: value = {value}\n"),
-            );
+            self.add_hover(span, format!("Location literal: value = {value}\n"));
         }
     }
 
@@ -165,8 +145,7 @@ impl<'a> Factory<'a> {
             }
         });
 
-        let contents =
-            format!("String literal: value = `{c1}{c2}{c3}{c4}{c5}`");
+        let contents = format!("String literal: value = `{c1}{c2}{c3}{c4}{c5}`");
         self.add_hover(alf.span(), contents);
     }
 
@@ -189,16 +168,10 @@ impl<'a> Factory<'a> {
         }) {
             let address = info.address();
             let value = info.value();
-            let contents = format!(
-                "Literal constant: value = {value}, address = {address}"
-            );
+            let contents = format!("Literal constant: value = {value}, address = {address}");
 
             // Hover for starting `=`.
-            self.add_hover_with_range(
-                start_span,
-                definition_span,
-                contents.clone(),
-            );
+            self.add_hover_with_range(start_span, definition_span, contents.clone());
 
             // Hover for ending `=`.
             self.add_hover_with_range(end_span, definition_span, contents);
@@ -260,15 +233,9 @@ impl<'a> Factory<'a> {
 
     fn on_atomic_expr(&mut self, atomic: &ast::AtomicExpr) {
         match atomic.kind() {
-            ast::AtomicExprKind::Location => {
-                self.add_location_hover(atomic.span())
-            }
-            ast::AtomicExprKind::Symbol(_) => {
-                self.add_symbol_hover(atomic.span())
-            }
-            ast::AtomicExprKind::Number(value) => {
-                self.add_number_hover(atomic.span(), *value)
-            }
+            ast::AtomicExprKind::Location => self.add_location_hover(atomic.span()),
+            ast::AtomicExprKind::Symbol(_) => self.add_symbol_hover(atomic.span()),
+            ast::AtomicExprKind::Number(value) => self.add_number_hover(atomic.span(), *value),
         }
     }
 
@@ -282,9 +249,7 @@ impl<'a> Factory<'a> {
         match a_part.kind() {
             ast::APartKind::Empty => {}
             ast::APartKind::Expr(expr) => self.on_expr(expr),
-            ast::APartKind::FutureRef(_) => {
-                self.add_symbol_hover(a_part.span())
-            }
+            ast::APartKind::FutureRef(_) => self.add_symbol_hover(a_part.span()),
             ast::APartKind::LiteralConstant(wvalue) => {
                 self.on_wvalue(wvalue);
                 self.add_literal_contant_hover(a_part);

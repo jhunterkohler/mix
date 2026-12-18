@@ -93,10 +93,7 @@ impl Encode for ProgramSection {
 
 impl Decode for ProgramSection {
     fn decode<R: io::Read>(mut r: R) -> io::Result<Self> {
-        Ok(Self {
-            address: Decode::decode(&mut r)?,
-            data: Decode::decode(&mut r)?,
-        })
+        Ok(Self { address: Decode::decode(&mut r)?, data: Decode::decode(&mut r)? })
     }
 }
 
@@ -436,10 +433,7 @@ impl Encode for LocationLiteralDebugInfo {
 
 impl Decode for LocationLiteralDebugInfo {
     fn decode<R: io::Read>(mut r: R) -> io::Result<Self> {
-        Ok(Self {
-            span: Decode::decode(&mut r)?,
-            value: Decode::decode(&mut r)?,
-        })
+        Ok(Self { span: Decode::decode(&mut r)?, value: Decode::decode(&mut r)? })
     }
 }
 
