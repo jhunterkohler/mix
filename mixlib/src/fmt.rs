@@ -10,15 +10,15 @@
 //!
 //! ## Whitespace
 //!
-//! Leading and trailing whitespace of a whole document is removed. A trailing
-//! newline is always inserted. Inline trailing whitespace is removed.
+//! Leading and trailing whitespace of a whole document is removed. A trailing newline is always
+//! inserted. Inline trailing whitespace is removed.
 //!
 //! ## Comments
 //!
-//! Comments are completely preserved including the inline whitespace within
-//! them. This whitespace is considered within a comment if it is after the
-//! first non-whitespace character and before the last non-whitespace character
-//! of a comment. This pertains to line comments and end-of-line comments.
+//! Comments are completely preserved including the inline whitespace within them. This whitespace
+//! is considered within a comment if it is after the first non-whitespace character and before the
+//! last non-whitespace character of a comment. This pertains to line comments and end-of-line
+//! comments.
 //!
 //! ## Empty Lines
 //!
@@ -32,10 +32,9 @@
 //! LOC OP ADDR COMMENT
 //! ```
 //!
-//! In accordance with maximal `LOC` and `OP` length, we pad these to 10 and 4
-//! columns, respectively. The whitespace between `ADDR` and `COMMENT` is
-//! preserved. All other separating whitespace is replaced with a single space
-//! (with the addition of the mentioned padding).
+//! In accordance with maximal `LOC` and `OP` length, we pad these to 10 and 4 columns,
+//! respectively. The whitespace between `ADDR` and `COMMENT` is preserved. All other separating
+//! whitespace is replaced with a single space (with the addition of the mentioned padding).
 
 use std::str::Chars;
 
@@ -57,8 +56,7 @@ const SPACES: [&str; 12] = [
     "           ",
 ];
 
-/// Reformats a single document, walking `src` once and writing the result
-/// into `dest`.
+/// Reformats a single document, walking `src` once and writing the result into `dest`.
 struct Formatter<'a> {
     /// Trimmed source text being formatted.
     src: &'a str,
@@ -122,8 +120,8 @@ impl<'a> Formatter<'a> {
         Span::new(start, self.pos())
     }
 
-    /// Get a comment starting at the current position. Ignores other
-    /// whitespace to the start of next line.
+    /// Get a comment starting at the current position. Ignores other whitespace to the start of
+    /// next line.
     fn get_comment_to_nextline(&mut self) -> Span {
         let start = self.pos();
         let mut end = start;
@@ -153,8 +151,7 @@ impl<'a> Formatter<'a> {
         Span::new(start, end)
     }
 
-    /// Consume the formatter, writing formatted output for the whole
-    /// document to `dest`.
+    /// Consume the formatter, writing formatted output for the whole document to `dest`.
     fn format(mut self) {
         if self.src.is_empty() {
             self.dest.push('\n');

@@ -1,7 +1,7 @@
 //! MIX's input-output device system.
 //!
-//! MIX addresses each peripheral device by a unit number 0 through 20,
-//! grouped into the following classes (see Knuth, *TAOCP* Vol. 1, §1.3.1):
+//! MIX addresses each peripheral device by a unit number 0 through 20, grouped into the following
+//! classes (see Knuth, *TAOCP* Vol. 1, §1.3.1):
 //!
 //! | Unit | Device                                 | Block size |
 //! |------|-----------------------------------------|------------|
@@ -13,15 +13,13 @@
 //! | 19   | Typewriter terminal                      | 14 words   |
 //! | 20   | Paper tape                               | 14 words   |
 //!
-//! Tape and disk/drum units transfer whole [`Word`]s in a binary format;
-//! every other unit transfers MIX characters, five per word, one line
-//! (terminated by `\n`, or by `\r` on the terminal) per block. On character
-//! input, bytes past the end of a short line are filled with blanks and the
-//! sign of every word is set to plus; on character output, word signs are
-//! ignored.
+//! Tape and disk/drum units transfer whole [`Word`]s in a binary format; every other unit transfers
+//! MIX characters, five per word, one line (terminated by `\n`, or by `\r` on the terminal) per
+//! block. On character input, bytes past the end of a short line are filled with blanks and the
+//! sign of every word is set to plus; on character output, word signs are ignored.
 //!
-//! The device adapters included function synchronously and thus are always
-//! ready unlike real MIX hardware.
+//! The device adapters included function synchronously and thus are always ready unlike real MIX
+//! hardware.
 
 use std::fmt;
 use std::io;
@@ -46,8 +44,8 @@ pub enum DeviceMode {
 
 /// The class of peripheral device identified by a [`DeviceUnit`].
 ///
-/// Every unit within a class shares the same block size and transfer mode;
-/// see [`DeviceKind::block_size`] and [`DeviceKind::mode`].
+/// Every unit within a class shares the same block size and transfer mode; see
+/// [`DeviceKind::block_size`] and [`DeviceKind::mode`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DeviceKind {
     Tape,
@@ -60,9 +58,8 @@ pub enum DeviceKind {
 }
 
 impl DeviceKind {
-    /// Returns the fixed number of words transferred by a single `IN` or
-    /// `OUT` instruction on this class of device (see the table in the
-    /// [module documentation](self)).
+    /// Returns the fixed number of words transferred by a single `IN` or `OUT` instruction on this
+    /// class of device (see the table in the [module documentation](self)).
     pub const fn block_size(self) -> usize {
         use DeviceKind::*;
         match self {
@@ -73,9 +70,8 @@ impl DeviceKind {
         }
     }
 
-    /// Returns whether this device transfers data as binary [`Word`]s
-    /// ([`DeviceMode::Word`], tape and disk/drum) or as MIX characters
-    /// ([`DeviceMode::Char`], every other unit).
+    /// Returns whether this device transfers data as binary [`Word`]s ([`DeviceMode::Word`], tape
+    /// and disk/drum) or as MIX characters ([`DeviceMode::Char`], every other unit).
     pub const fn mode(self) -> DeviceMode {
         use DeviceKind::*;
         match self {
@@ -95,14 +91,14 @@ impl DeviceKind {
     }
 }
 
-/// Error returned by [`DeviceUnit::try_from`] when a value is not a valid
-/// unit number (i.e., greater than [`DeviceUnit::MAX`]).
+/// Error returned by [`DeviceUnit::try_from`] when a value is not a valid unit number (i.e.,
+/// greater than [`DeviceUnit::MAX`]).
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Error)]
 #[error("invalid device unit")]
 pub struct InvalidDeviceUnitError(());
 
-/// A MIX device unit number, from 0 ([`Tape0`](DeviceUnit::Tape0)) through
-/// 20 ([`PaperTape`](DeviceUnit::PaperTape)).
+/// A MIX device unit number, from 0 ([`Tape0`](DeviceUnit::Tape0)) through 20
+/// ([`PaperTape`](DeviceUnit::PaperTape)).
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum DeviceUnit {
@@ -133,16 +129,15 @@ impl DeviceUnit {
     /// Lowest valid unit number ([`Tape0`](DeviceUnit::Tape0), unit 0).
     pub const MIN: Self = Self::Tape0;
 
-    /// Highest valid unit number ([`PaperTape`](DeviceUnit::PaperTape), unit
-    /// 20).
+    /// Highest valid unit number ([`PaperTape`](DeviceUnit::PaperTape), unit 20).
     pub const MAX: Self = Self::PaperTape;
 
     pub const fn to_usize(self) -> usize {
         self as usize
     }
 
-    /// Converts a unit number to a [`DeviceUnit`], or `None` if `value` is
-    /// greater than [`DeviceUnit::MAX`].
+    /// Converts a unit number to a [`DeviceUnit`], or `None` if `value` is greater than
+    /// [`DeviceUnit::MAX`].
     pub const fn from_usize(value: usize) -> Option<Self> {
         if value <= Self::MAX as usize {
             // SAFETY: Just ensured `value` is a valid device unit.
@@ -165,8 +160,8 @@ impl DeviceUnit {
     }
 
     pub const fn to_byte(self) -> Byte {
-        // SAFETY: Every `DeviceUnit` discriminant is at most `DeviceUnit::MAX`, which
-        // fits in a 6-bit `Byte`.
+        // SAFETY: Every `DeviceUnit` discriminant is at most `DeviceUnit::MAX`, which fits in a
+        // 6-bit `Byte`.
         unsafe { Byte::from_u8_unchecked(self as u8) }
     }
 
@@ -229,8 +224,8 @@ impl TryFrom<Byte> for DeviceUnit {
 ///
 /// # Safety
 ///
-/// Implementors must expose a buffer of exactly one block for the device's
-/// kind, and must not access that buffer while an operation is in progress.
+/// Implementors must expose a buffer of exactly one block for the device's kind, and must not
+/// access that buffer while an operation is in progress.
 pub unsafe trait Device {
     fn kind(&self) -> DeviceKind;
 
@@ -238,16 +233,14 @@ pub unsafe trait Device {
     ///
     /// # Safety
     ///
-    /// The device must be idle: no operation may be in progress (see
-    /// [`wait`](Device::wait)).
+    /// The device must be idle: no operation may be in progress (see [`wait`](Device::wait)).
     unsafe fn buf(&self) -> &[Word];
 
     /// Returns the device's block buffer mutably.
     ///
     /// # Safety
     ///
-    /// The device must be idle: no operation may be in progress (see
-    /// [`wait`](Device::wait)).
+    /// The device must be idle: no operation may be in progress (see [`wait`](Device::wait)).
     unsafe fn buf_mut(&mut self) -> &mut [Word];
 
     /// Starts an input operation that fills the buffer.
@@ -346,15 +339,15 @@ impl<R: io::Read> WordRead for R {
     }
 }
 
-/// Error returned by [`CharWrite::write_chars`] when a byte to be written is
-/// not a valid MIX character.
+/// Error returned by [`CharWrite::write_chars`] when a byte to be written is not a valid MIX
+/// character.
 ///
 /// It is returned contained by an [`io::Error`].
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[error("invalid output character '{byte}' at position '{pos}'")]
 pub struct InvalidOutputCharError {
-    /// The position of the invalid byte, counted in MIX bytes from the start
-    /// of the buffer being written.
+    /// The position of the invalid byte, counted in MIX bytes from the start of the buffer being
+    /// written.
     pub pos: usize,
     /// The invalid byte.
     pub byte: Byte,
@@ -398,15 +391,14 @@ pub trait CharRead {
     fn read_chars(&mut self, buf: &mut [Word], is_terminal: bool) -> io::Result<()>;
 }
 
-/// Error returned by [`CharRead::read_chars`] when a character that was read
-/// has no MIX equivalent.
+/// Error returned by [`CharRead::read_chars`] when a character that was read has no MIX equivalent.
 ///
 /// It is returned contained by an [`io::Error`].
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[error("invalid input character '{ch:?}' at position {pos}")]
 pub struct InvalidInputCharError {
-    /// The position of the invalid character, counted in UTF-8 bytes from
-    /// the start of the line being read.
+    /// The position of the invalid character, counted in UTF-8 bytes from the start of the line
+    /// being read.
     pub pos: usize,
     /// The invalid character.
     pub ch: char,

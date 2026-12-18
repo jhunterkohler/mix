@@ -1,7 +1,7 @@
 //! # mixlib
 //!
-//! This crate provides utilities for working with Donald Knuth's MIX
-//! computer architecture and MIXAL (the MIX assembly language).
+//! This crate provides utilities for working with Donald Knuth's MIX computer architecture and
+//! MIXAL (the MIX assembly language).
 #![doc(test(attr(deny(unused_imports, dead_code))))]
 
 pub mod asm;
@@ -25,8 +25,8 @@ pub mod __private {
 
 /// Create a [`Byte`] constant expression.
 ///
-/// Takes a literal number and creates a [`Byte`], giving a compilation error
-/// if the value is invalid.
+/// Takes a literal number and creates a [`Byte`], giving a compilation error if the value is
+/// invalid.
 ///
 /// # Examples
 ///
@@ -60,9 +60,8 @@ macro_rules! byte {
 
 /// Create a [`Short`] constant expression.
 ///
-/// Takes a literal number, or a sign and series of bytes, and creates a
-/// [`Short`], giving a compilation error if the value is invalid. The macro
-/// interprets `-0` as `Short::NEG_ZERO`.
+/// Takes a literal number, or a sign and series of bytes, and creates a [`Short`], giving a
+/// compilation error if the value is invalid. The macro interprets `-0` as `Short::NEG_ZERO`.
 ///
 /// # Examples
 ///
@@ -106,9 +105,8 @@ macro_rules! short {
 
 /// Create a [`Word`] constant expression.
 ///
-/// Takes a literal number, or a sign and series of bytes, and creates a
-/// [`Word`], giving a compilation error if the value is invalid. The macro
-/// interprets `-0` as `Word::NEG_ZERO`.
+/// Takes a literal number, or a sign and series of bytes, and creates a [`Word`], giving a
+/// compilation error if the value is invalid. The macro interprets `-0` as `Word::NEG_ZERO`.
 ///
 /// # Examples
 ///

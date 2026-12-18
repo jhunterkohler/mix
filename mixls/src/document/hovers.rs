@@ -138,8 +138,7 @@ impl<'a> Factory<'a> {
     fn add_alf_hover(&mut self, alf: &ast::AlfString) {
         let [c1, c2, c3, c4, c5] = alf.chars().map(|c| {
             match c.to_unicode() {
-                // Use non-breaking whitespace to stop markdown compressing
-                // spaces.
+                // Use non-breaking whitespace to stop markdown compressing spaces.
                 ' ' => '\u{A0}',
                 u => u,
             }

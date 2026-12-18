@@ -12,8 +12,7 @@ use thiserror::Error;
 
 use crate::bin::{Decode, Encode, EncodingError};
 
-/// An enum describing the type of error that arose during symbol name
-/// conversion.
+/// An enum describing the type of error that arose during symbol name conversion.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum SymbolNameTryFromErrorKind {
     /// The symbol name was empty.
@@ -28,8 +27,7 @@ pub enum SymbolNameTryFromErrorKind {
     /// Invalid character encountered in the name.
     #[error("bad character")]
     BadChar,
-    /// The name denotes a local symbol reference: `dH`, `dB`, or `dF` for some
-    /// decimal digit `d`.
+    /// The name denotes a local symbol reference: `dH`, `dB`, or `dF` for some decimal digit `d`.
     #[error("local symbol")]
     LocalSymbol,
 }
@@ -103,15 +101,13 @@ impl SymbolName {
     pub const fn as_str(&self) -> &str {
         debug_assert!(str::from_utf8(self.as_bytes()).is_ok());
 
-        // SAFETY: The bytes should always be valid utf8 since it is a valid
-        // mix symbol name.
+        // SAFETY: The bytes should always be valid utf8 since it is a valid mix symbol name.
         unsafe { str::from_utf8_unchecked(self.as_bytes()) }
     }
 
     /// Creates a symbol name from bytes.
     ///
-    /// Returns successfully with a valid non-local symbol name in `src`, or
-    /// an error otherwise.
+    /// Returns successfully with a valid non-local symbol name in `src`, or an error otherwise.
     pub fn from_bytes(src: &[u8]) -> Result<Self, SymbolNameTryFromError> {
         Self::check_bytes(src)?;
 

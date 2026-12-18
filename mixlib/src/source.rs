@@ -1,7 +1,6 @@
 //! Source positions and ranges.
 //!
-//! This module defines [`Span`], a byte-offset range used to reference a
-//! region of source text.
+//! This module defines [`Span`], a byte-offset range used to reference a region of source text.
 
 use std::io;
 use std::ops::{Index, IndexMut, Range};

@@ -29,8 +29,7 @@ pub enum ParseErrorKind {
     /// A number was longer than 10 digits.
     #[error("invalid number, too long")]
     InvalidNumberTooLong,
-    /// A number contained an alphanumeric character other than the digits
-    /// `0` through `9`.
+    /// A number contained an alphanumeric character other than the digits `0` through `9`.
     ///
     /// Holds the span of the first such character.
     #[error("invalid number, bad character")]
@@ -38,8 +37,7 @@ pub enum ParseErrorKind {
     /// The W-value of a literal constant was 10 or more characters long.
     #[error("invalid constant, too long")]
     InvalidLiteralConstantTooLong,
-    /// The operation was missing, or was not the mnemonic of a MIX operation
-    /// or pseudo-operation.
+    /// The operation was missing, or was not the mnemonic of a MIX operation or pseudo-operation.
     #[error("invalid operator")]
     InvalidOp,
     /// A symbol consisted only of digits.
@@ -48,16 +46,15 @@ pub enum ParseErrorKind {
     /// A symbol was longer than 10 characters.
     #[error("invalid symbol, too long")]
     InvalidSymbolTooLong,
-    /// A symbol contained an alphanumeric character other than `A` through
-    /// `Z` and `0` through `9`.
+    /// A symbol contained an alphanumeric character other than `A` through `Z` and `0` through `9`.
     ///
     /// Holds the span of the first such character.
     #[error("invalid symbol, bad character")]
     InvalidSymbolBadChar(Span),
     /// A local symbol was used where its form is not allowed.
     ///
-    /// For a digit `d`, `dH` may only be used as a location, `dB` may only be
-    /// used in expressions, and `dF` may only be used as an entire A-part.
+    /// For a digit `d`, `dH` may only be used as a location, `dB` may only be used in expressions,
+    /// and `dF` may only be used as an entire A-part.
     #[error("invalid local symbol usage")]
     InvalidLocalSymbol,
     /// An `ALF` string had no closing `"` before the end of its line.
@@ -69,17 +66,15 @@ pub enum ParseErrorKind {
     /// The expression of an F-part was not followed by a closing `)`.
     #[error("unclosed F-part, expected ')'")]
     UnclosedFPart,
-    /// A character was found that cannot begin the expected syntax element,
-    /// that directly follows an operand without separating whitespace, or
-    /// that follows the end of a separately parsed [`AtomicExpr`], [`Expr`],
-    /// or [`WValue`].
+    /// A character was found that cannot begin the expected syntax element, that directly follows
+    /// an operand without separating whitespace, or that follows the end of a separately parsed
+    /// [`AtomicExpr`], [`Expr`], or [`WValue`].
     #[error("unexpected characters")]
     UnexpectedChar,
     /// The source ended where more input was expected.
     #[error("unexpected EOF")]
     UnexpectedEOF,
-    /// A newline, either `\n` or `\r\n`, was found where more input was
-    /// expected.
+    /// A newline, either `\n` or `\r\n`, was found where more input was expected.
     #[error("unexpected new line")]
     UnexpectedNewLine,
     /// The source was too long to be supported.
@@ -191,8 +186,8 @@ impl<'a> Parser<'a> {
         self.next().map(|_| Span::new(start, self.pos()))
     }
 
-    /// Consume a character of input if `f` evaluated true on it. Returns true
-    /// if a character was consumed.
+    /// Consume a character of input if `f` evaluated true on it. Returns true if a character was
+    /// consumed.
     fn bump_if<F: FnOnce(char) -> bool>(&mut self, f: F) -> bool {
         if self.peek().is_some_and(f) {
             self.next();
@@ -202,8 +197,8 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Consume a character of input if the next char is `c`. Returns true
-    /// if a character was consumed.
+    /// Consume a character of input if the next char is `c`. Returns true if a character was
+    /// consumed.
     fn bump_if_eq(&mut self, c: char) -> bool {
         self.bump_if(|d| d == c)
     }
@@ -224,8 +219,8 @@ impl<'a> Parser<'a> {
         self.is_eof() || self.peek_newline().is_some()
     }
 
-    /// Skip input to the start of the next line and returns the end position
-    /// of the current line (before newline).
+    /// Skip input to the start of the next line and returns the end position of the current line
+    /// (before newline).
     fn skip_to_next_line(&mut self) -> usize {
         while !self.is_line_end() {
             self.next();
@@ -765,9 +760,8 @@ impl<'a> Parser<'a> {
 
         let op_address = self.parse_op_address();
 
-        // The symbol is only defined for the lines after this one, so it is
-        // a future reference in its own operand. It is still defined if the
-        // rest of the line is invalid.
+        // The symbol is only defined for the lines after this one, so it is a future reference in
+        // its own operand. It is still defined if the rest of the line is invalid.
         if let Some(loc) = &loc {
             self.symbols.insert(loc.symbol);
         }
@@ -779,8 +773,8 @@ impl<'a> Parser<'a> {
         Ok(Some(Line { span: Span::new(start, end), loc, op_address }))
     }
 
-    /// Return error unless at the end of a field. A field ends at whitespace
-    /// or at the end of input, and only a comment may follow the last one.
+    /// Return error unless at the end of a field. A field ends at whitespace or at the end of
+    /// input, and only a comment may follow the last one.
     fn expect_field_end(&self) -> Result<(), ParseError> {
         match self.peek() {
             Some(c) if !c.is_whitespace() => Err(self.unexpected_char_err(c)),
@@ -813,8 +807,8 @@ impl<'a> Parser<'a> {
         if errors.is_empty() { Ok(ast) } else { Err(errors) }
     }
 
-    /// Return error if any more characters in input. Used for solo parsing
-    /// of atomic expressions, expressions, and w-values.
+    /// Return error if any more characters in input. Used for solo parsing of atomic expressions,
+    /// expressions, and w-values.
     fn expect_eof(&self) -> Result<(), ParseError> {
         match self.peek() {
             Some(c) => Err(self.unexpected_char_err(c)),

@@ -28,15 +28,15 @@ use super::{
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum AssemblyErrorKind {
-    /// No entry point was given in the program. That is, no `END` instruction
-    /// was encountered before assembly completed.
+    /// No entry point was given in the program. That is, no `END` instruction was encountered
+    /// before assembly completed.
     #[error("no entry point, expected a `END` statement")]
     NoEntryPoint,
     /// There was lines of code after `END` was encountered.
     #[error("code after `END` statement is invalid")]
     CodeAfterEnd,
-    /// An address value was out of the range of [`Short`], including the
-    /// value given to a future reference.
+    /// An address value was out of the range of [`Short`], including the value given to a future
+    /// reference.
     #[error("address value {value} is invalid")]
     InvalidAddress {
         /// The evaluated address.
@@ -71,9 +71,8 @@ pub enum AssemblyErrorKind {
     /// The divisor of a `/` or `//` operator was zero.
     #[error("division by zero")]
     DivisionByZero,
-    /// The quotient of a `//` operator did not fit in a word, which is the
-    /// case when the magnitude of the dividend is not less than that of the
-    /// divisor.
+    /// The quotient of a `//` operator did not fit in a word, which is the case when the magnitude
+    /// of the dividend is not less than that of the divisor.
     #[error("quotient of {dividend}//{divisor} is out of range")]
     DivisionOverflow {
         /// The evaluated left operand.
@@ -81,8 +80,7 @@ pub enum AssemblyErrorKind {
         /// The evaluated right operand.
         divisor: Word,
     },
-    /// A W-value field was out of range. That is, it was an invalid field
-    /// specification.
+    /// A W-value field was out of range. That is, it was an invalid field specification.
     #[error("field out of range with value {value}")]
     FieldOutOfRange {
         /// The evaluated value of the field.
@@ -110,15 +108,14 @@ pub enum AssemblyErrorKind {
         /// The evaluated W-value.
         value: Word,
     },
-    /// The (4:5) field of the W-value after `END` did not correspond to a
-    /// valid memory address.
+    /// The (4:5) field of the W-value after `END` did not correspond to a valid memory address.
     #[error("invalid entry point {value}")]
     InvalidEntryPoint {
         /// The (4:5) field of the evaluated W-value.
         value: Word,
     },
-    /// An operation required storing data while the assembler's location
-    /// counter was not a valid memory address.
+    /// An operation required storing data while the assembler's location counter was not a valid
+    /// memory address.
     #[error("location counter is an invalid address with value {location_counter}")]
     LocationIsInvalidAddress {
         /// The current location counter in the assembly process.
@@ -157,9 +154,8 @@ impl AssemblyError {
     }
 }
 
-/// Information regarding a literal constant that needs to be updated after
-/// `END` is seen and then added to the debug info list. Used internally during
-/// assembly.
+/// Information regarding a literal constant that needs to be updated after `END` is seen and then
+/// added to the debug info list. Used internally during assembly.
 #[derive(Debug)]
 struct LiteralConstantInsert {
     /// Literal constant source span.
@@ -169,9 +165,8 @@ struct LiteralConstantInsert {
     pos: DataPos,
 }
 
-/// Information regarding a future reference that needs to be updated when/if
-/// the symbol is defined and then added to appropriate debug info reference
-/// lists. Used internally during assembly.
+/// Information regarding a future reference that needs to be updated when/if the symbol is defined
+/// and then added to appropriate debug info reference lists. Used internally during assembly.
 #[derive(Debug)]
 struct FutureRefInsert {
     reference: Span,
@@ -252,10 +247,9 @@ struct Assembler<'a> {
 
 /// Hash source code for assembly.
 fn hash_source(src: &str) -> u64 {
-    // Using one time randomly generated keys since security is not a concern.
-    // We must use a non-standard package, here `siphasher`, since
-    // `std::hash::DefaultHasher` makes no guarantees about consistency of
-    // outputs across releases.
+    // Using one time randomly generated keys since security is not a concern. We must use a
+    // non-standard package, here `siphasher`, since `std::hash::DefaultHasher` makes no guarantees
+    // about consistency of outputs across releases.
     let mut hasher = SipHasher13::new_with_keys(0xb9f80d9b0b1aa9e3, 0x9bd2e4c0fd861e91);
 
     // A way to ensure that ABI is broken intentionally for major versions.
@@ -447,8 +441,8 @@ impl<'a> Assembler<'a> {
         }
     }
 
-    /// Finish assembly by building the output `Program` once we are sure that
-    /// no errors have occurred.
+    /// Finish assembly by building the output `Program` once we are sure that no errors have
+    /// occurred.
     fn finish_with_no_errors(self, entry_point: MemoryAddress) -> Program {
         // These conditions should be satisfied after `END` is encountered.
         debug_assert!(self.future_ref_inserts.is_empty());
@@ -526,8 +520,8 @@ impl<'a> Assembler<'a> {
         // Must occur after all evaluations.
         self.maybe_define_symbol(line.loc(), self.location_counter.into());
 
-        // Each part is in range, so only the field can make this invalid, by
-        // not being one that the opcode allows.
+        // Each part is in range, so only the field can make this invalid, by not being one that the
+        // opcode allows.
         if Instruction::try_from(raw_inst).is_err() {
             raw_inst = Word::POS_ZERO;
             self.err_invalid_field(moa, field.into());
@@ -579,8 +573,7 @@ impl<'a> Assembler<'a> {
     fn assemble_con(&mut self, line: &Line, w_value: &WValue) {
         let value = self.eval_w_value(w_value).unwrap_or_default();
 
-        // Must define symbol after evaluation, but before location counter
-        // is changed.
+        // Must define symbol after evaluation, but before location counter is changed.
         self.maybe_define_symbol(line.loc(), self.location_counter.into());
 
         if let Ok(data_info) = self.push_data(line, value) {
@@ -623,9 +616,8 @@ impl<'a> Assembler<'a> {
 
         self.entry_point = Some(entry_point);
 
-        // Symbol gets the first location after inserted words. This must be
-        // done before insertions because existing future references may
-        // refer to this symbol.
+        // Symbol gets the first location after inserted words. This must be done before insertions
+        // because existing future references may refer to this symbol.
         if let Some(loc) = line.loc() {
             let offset = self.literal_constant_inserts.len() + self.future_ref_inserts.len()
                 - self.future_ref_inserts.contains_key(&loc.symbol()) as usize;
@@ -638,8 +630,8 @@ impl<'a> Assembler<'a> {
             } else {
                 self.err_location_counter_overflow(line);
 
-                // The resolution below will only give an error to the
-                // same effect as counter overflow.
+                // The resolution below will only give an error to the same effect as counter
+                // overflow.
                 return;
             }
         }
@@ -655,12 +647,11 @@ impl<'a> Assembler<'a> {
         *target = target.with_address(value);
     }
 
-    /// Record a future reference, or resolve it if it is to the location of
-    /// its own line. Must occur after that location is defined.
+    /// Record a future reference, or resolve it if it is to the location of its own line. Must
+    /// occur after that location is defined.
     fn add_future_ref(&mut self, symbol: Symbol, insert: FutureRefInsert) {
-        // A nonlocal future reference has no definition on an earlier line,
-        // so any definition is from its own line. A local `dF` always refers
-        // to a later line.
+        // A nonlocal future reference has no definition on an earlier line, so any definition is
+        // from its own line. A local `dF` always refers to a later line.
         if let Symbol::NonLocal(_) = symbol
             && let Some(info) = self.active_symbols.get_mut(&symbol)
         {
@@ -758,8 +749,8 @@ impl<'a> Assembler<'a> {
                 ExprBinOp::Sub => value.overflowing_sub(rhs).0,
                 // Get the low word of mul.
                 ExprBinOp::Mul => value.overflowing_mul(rhs).0,
-                // After an error the operands are only placeholders, so
-                // dividing them could give misleading errors.
+                // After an error the operands are only placeholders, so dividing them could give
+                // misleading errors.
                 ExprBinOp::Div | ExprBinOp::HighDiv if error => Word::POS_ZERO,
                 ExprBinOp::Div | ExprBinOp::HighDiv if rhs.is_zero() => {
                     self.err_division_by_zero(atomic_expr);
@@ -875,8 +866,8 @@ impl<'a> Assembler<'a> {
         }
     }
 
-    /// Add the value into data at the current location counter. Also stores
-    /// source map info and increments location.
+    /// Add the value into data at the current location counter. Also stores source map info and
+    /// increments location.
     fn push_data(&mut self, line: &Line, value: Word) -> Result<DataInfo, ()> {
         let address = MemoryAddress::try_from(self.location_counter)
             .map_err(|_| self.err_location_is_invalid_address(line))?;
@@ -890,8 +881,8 @@ impl<'a> Assembler<'a> {
             }
         };
 
-        // Location counter increment is always a valid location counter since
-        // it is currently a valid memory address as checked above.
+        // Location counter increment is always a valid location counter since it is currently a
+        // valid memory address as checked above.
         self.location_counter = self.location_counter.increment().unwrap();
 
         if self.current_section_next_address() == Some(address) {
@@ -906,8 +897,8 @@ impl<'a> Assembler<'a> {
         Ok(DataInfo { address, pos: DataPos { section_index, section_offset } })
     }
 
-    /// Gets the next memory address represented by the current section if
-    /// it a section exists and the next address is valid.
+    /// Gets the next memory address represented by the current section if it a section exists and
+    /// the next address is valid.
     fn current_section_next_address(&self) -> Option<MemoryAddress> {
         if let Some(section) = self.sections.last() {
             section
@@ -1391,8 +1382,7 @@ mod tests {
 
     #[test]
     fn assemble_ok_end_entry_point_4_5() {
-        // 64440 = 0b1111_101110_111000
-        // 3000 = 0b101110_111000
+        // 64440 = 0b1111_101110_111000 3000 = 0b101110_111000
         let src = " END -64440";
         let ast = Ast::from_str(src).unwrap();
         let program = assemble(&ast, src, None).unwrap();
@@ -1567,8 +1557,8 @@ mod tests {
 
     #[test]
     fn assemble_ok_program_p() {
-        // The object code given for Program P in TAOCP, section 1.3.2, as
-        // address, index, field, and operation code.
+        // The object code given for Program P in TAOCP, section 1.3.2, as address, index, field,
+        // and operation code.
         #[rustfmt::skip]
         let expected = [
             (   0, 0, 18, 35), (2050, 0,  5,  9), (2051, 0,  5, 10),
@@ -1806,8 +1796,8 @@ mod tests {
 
     #[test]
     fn assemble_err_division_not_repeated() {
-        // The operands that follow an error are placeholders, so dividing
-        // them must not give further errors.
+        // The operands that follow an error are placeholders, so dividing them must not give
+        // further errors.
         for src in [" CON 1/L\n END 0", " CON 1//L\n END 0", " CON L+5//2\n END 0"] {
             assert_eq!(
                 assemble_error_kinds(src),
@@ -1966,8 +1956,8 @@ mod tests {
     #[test]
     #[cfg_attr(miri, ignore = "too slow, at about 10,000 assemblies")]
     fn assemble_ok_mix_any_field_of_opcode() {
-        // An explicit field is valid exactly when it is for the opcode, even
-        // if it is then for another operation than the one written.
+        // An explicit field is valid exactly when it is for the opcode, even if it is then for
+        // another operation than the one written.
         for op in Op::iter() {
             for field in 0..64u8 {
                 let src = format!(" {op} 0({field})\n END 0");
@@ -2070,8 +2060,8 @@ mod tests {
 
     #[test]
     fn assembly_error_has_no_source() {
-        // The kind's message is already the error's message. Exposing it as a
-        // source as well would make error chain reporters print it twice.
+        // The kind's message is already the error's message. Exposing it as a source as well would
+        // make error chain reporters print it twice.
         for (kind, _) in error_message_cases() {
             let error = AssemblyError { span: Span::new(1, 2), kind };
 

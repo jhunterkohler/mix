@@ -63,8 +63,8 @@ impl<'a> ErrorReporter<'a> {
         Self { src, origin, renderer }
     }
 
-    /// Renders an error message with `title`, highlighting each of `labels`
-    /// in the source and ending with the `footers`.
+    /// Renders an error message with `title`, highlighting each of `labels` in the source and
+    /// ending with the `footers`.
     fn render(&self, title: &str, labels: &[Label], footers: &[Footer]) -> String {
         let mut msg = Level::Error.title(title);
 
@@ -93,8 +93,7 @@ impl<'a> ErrorReporter<'a> {
         start..end
     }
 
-    /// The source text covered by `span`, or an empty string if `span` is not
-    /// valid for the source.
+    /// The source text covered by `span`, or an empty string if `span` is not valid for the source.
     fn text(&self, span: Span) -> &str {
         self.src.get(self.clamp(span)).unwrap_or_default()
     }
@@ -248,8 +247,8 @@ impl<'a> ErrorReporter<'a> {
                      length",
                 )],
             ),
-            // `ParseErrorKind` is non-exhaustive: fall back to the error's
-            // own message for any kind added later.
+            // `ParseErrorKind` is non-exhaustive: fall back to the error's own message for any kind
+            // added later.
             _ => self.render(&err.to_string(), &[Label::error(span, "here")], &[]),
         }
     }
@@ -397,8 +396,8 @@ impl<'a> ErrorReporter<'a> {
                 &[Label::error(span, "the program grows past the end here")],
                 &[Footer::help("the program is too large for MIX memory")],
             ),
-            // `AssemblyErrorKind` is non-exhaustive: fall back to the error's
-            // own message for any kind added later.
+            // `AssemblyErrorKind` is non-exhaustive: fall back to the error's own message for any
+            // kind added later.
             _ => self.render(&err.to_string(), &[Label::error(span, "here")], &[]),
         }
     }

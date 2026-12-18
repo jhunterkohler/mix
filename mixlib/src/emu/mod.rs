@@ -23,8 +23,7 @@ pub use register::*;
 
 /// Enum storing the type of an error that can arise during emulation.
 ///
-/// Where a variant describes memory as in use, it is by a device operation
-/// that has not finished.
+/// Where a variant describes memory as in use, it is by a device operation that has not finished.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Error)]
 pub enum EmulatorErrorKind {
     /// The word at the current location was not a valid instruction.
@@ -32,28 +31,24 @@ pub enum EmulatorErrorKind {
     /// Holds the error from decoding the word.
     #[error(transparent)]
     InvalidInstruction(#[from] InvalidInstructionError),
-    /// The sum of an instruction's address and index register did not fit
-    /// in a [`Short`].
+    /// The sum of an instruction's address and index register did not fit in a [`Short`].
     #[error("address overflowed during indexing")]
     IndexingOverflow,
-    /// An `LDi` or `LDiN` instruction loaded a value that did not fit in an
-    /// index register.
+    /// An `LDi` or `LDiN` instruction loaded a value that did not fit in an index register.
     #[error("value loaded into index register is out of range")]
     LoadIndexOverflow,
-    /// An `INCi` or `DECi` instruction gave a result that did not fit in an
-    /// index register.
+    /// An `INCi` or `DECi` instruction gave a result that did not fit in an index register.
     #[error("index register overflowed")]
     IncIndexOverflow,
-    /// The indexed address of a shift instruction, which is the amount to
-    /// shift by, was less than zero.
+    /// The indexed address of a shift instruction, which is the amount to shift by, was less than
+    /// zero.
     #[error("shift amount is negative")]
     NegativeShift,
-    /// The current location was not a valid memory address when the next
-    /// instruction was to be fetched.
+    /// The current location was not a valid memory address when the next instruction was to be
+    /// fetched.
     #[error("instruction location is out of bounds")]
     LocationOutOfBounds,
-    /// An instruction tried to read its operand from an invalid memory
-    /// address.
+    /// An instruction tried to read its operand from an invalid memory address.
     ///
     /// Holds the invalid address, after indexing.
     #[error("cannot load from invalid memory address {0}")]
@@ -63,8 +58,7 @@ pub enum EmulatorErrorKind {
     /// Holds the invalid address, after indexing.
     #[error("cannot store to invalid memory address {0}")]
     StoreMemoryOutOfBounds(Short),
-    /// A read, either of an instruction or of data, was from memory in use
-    /// by a device.
+    /// A read, either of an instruction or of data, was from memory in use by a device.
     ///
     /// Holds the unit using the memory, and the address being read.
     #[error(
@@ -98,8 +92,8 @@ pub enum EmulatorErrorKind {
     DeviceOutputOutOfBounds(DeviceUnit, Short),
     /// The block of an `OUT` instruction was in use by another device.
     ///
-    /// Holds the unit using the memory, which is not the unit named by the
-    /// instruction, and the range of the instruction's block.
+    /// Holds the unit using the memory, which is not the unit named by the instruction, and the
+    /// range of the instruction's block.
     #[error(
         "cannot output from memory addresses {start} to {last}: \
          in use by device unit {unit}",
@@ -124,8 +118,8 @@ pub enum EmulatorErrorKind {
     DeviceInputOutOfBounds(DeviceUnit, Short),
     /// The block of an `IN` instruction was in use by another device.
     ///
-    /// Holds the unit using the memory, which is not the unit named by the
-    /// instruction, and the range of the instruction's block.
+    /// Holds the unit using the memory, which is not the unit named by the instruction, and the
+    /// range of the instruction's block.
     #[error(
         "cannot input to memory addresses {start} to {last}: \
          in use by device unit {unit}",
@@ -144,8 +138,7 @@ pub enum EmulatorErrorKind {
     MoveSrcOutOfBounds(Short, Byte),
     /// The destination of a `MOVE` instruction was not a valid memory range.
     ///
-    /// Holds the starting address of the destination, taken from `rI1`, and
-    /// the number of words.
+    /// Holds the starting address of the destination, taken from `rI1`, and the number of words.
     #[error(
         "cannot move to address {0} with length {1}: \
          destination is out of bounds"
@@ -173,8 +166,7 @@ pub enum EmulatorErrorKind {
         last = .1.last
     )]
     MoveDestConflict(DeviceUnit, MemoryRange),
-    /// An `IN`, `OUT`, `IOC`, `JBUS`, or `JRED` instruction named a unit that
-    /// has no device.
+    /// An `IN`, `OUT`, `IOC`, `JBUS`, or `JRED` instruction named a unit that has no device.
     ///
     /// Holds the unit named by the instruction.
     #[error("no device at unit {unit}", unit = .0.to_usize())]
@@ -310,8 +302,8 @@ impl Emulator {
             self.bm.update_tracking();
         }
 
-        // The breakpoint manager now remembers the last generation of active
-        // to avoid duplicate breaking.
+        // The breakpoint manager now remembers the last generation of active to avoid duplicate
+        // breaking.
         self.bm.bump_active_breakpoints();
 
         // Track location after bumping active to not break repeatedly.
@@ -335,8 +327,8 @@ impl Emulator {
         // Perform indexing. Must always do this to catch overflow errors.
         self.inst_indexed_address = self.try_indexing()?;
 
-        // Ensure that we count 'base' execution time even if error occurs once
-        // the operation begins.
+        // Ensure that we count 'base' execution time even if error occurs once the operation
+        // begins.
         self.clock += self.inst.op().execution_time();
 
         // Dispatch op.

@@ -5,8 +5,8 @@ use std::cmp::Ordering;
 use crate::char::Char;
 use crate::num::{Byte, Word};
 
-/// Pack into unsigned double word. Unsigned double words are represented as
-/// the low 60 bits of a `u64`.
+/// Pack into unsigned double word. Unsigned double words are represented as the low 60 bits of a
+/// `u64`.
 fn pack_udword(hi: Word, lo: Word) -> u64 {
     let hi_bits = (hi.mask_value() as u64) << 30;
     let lo_bits = lo.mask_value() as u64;
@@ -14,9 +14,8 @@ fn pack_udword(hi: Word, lo: Word) -> u64 {
     hi_bits | lo_bits
 }
 
-/// Unpack an unsigned double word. Uses `hi_signbit` and `lo_signbit` as the
-/// high and low sign bits, respectively. Masks out extraneous bits in the
-/// double word.
+/// Unpack an unsigned double word. Uses `hi_signbit` and `lo_signbit` as the high and low sign
+/// bits, respectively. Masks out extraneous bits in the double word.
 fn unpack_udword(hi_signbit: u32, lo_signbit: u32, value: u64) -> (Word, Word) {
     debug_assert_eq!(hi_signbit & !Word::SIGN_MASK, 0);
     debug_assert_eq!(lo_signbit & !Word::SIGN_MASK, 0);
@@ -31,9 +30,8 @@ fn unpack_udword(hi_signbit: u32, lo_signbit: u32, value: u64) -> (Word, Word) {
 
 /// MIX addition.
 ///
-/// This behaves in the manner of the MIX `ADD` instruction with `ra` as
-/// rA and `v` as loaded from memory. If the result is zero, the sign of
-/// `ra` is retained.
+/// This behaves in the manner of the MIX `ADD` instruction with `ra` as rA and `v` as loaded from
+/// memory. If the result is zero, the sign of `ra` is retained.
 ///
 /// Returns the output and whether an overflow occurred, in order.
 ///
@@ -83,9 +81,8 @@ pub fn add(ra: Word, v: Word) -> (Word, bool) {
 
 /// MIX subtraction.
 ///
-/// This behaves in the manner of the MIX `SUB` instruction with `ra` as
-/// rA and `v` as loaded from memory. If the result is zero, the sign of
-/// `ra` is retained.
+/// This behaves in the manner of the MIX `SUB` instruction with `ra` as rA and `v` as loaded from
+/// memory. If the result is zero, the sign of `ra` is retained.
 ///
 /// Returns the output and whether an overflow occurred, in order.
 ///
@@ -135,9 +132,8 @@ pub fn sub(ra: Word, v: Word) -> (Word, bool) {
 
 /// MIX multiplication.
 ///
-/// This behaves in the manner of the MIX `MUL` instruction with `ra` as rA
-/// and `v` as loaded from memory. The sign of the output words are both
-/// both equal to the algebraic sign of the product.
+/// This behaves in the manner of the MIX `MUL` instruction with `ra` as rA and `v` as loaded from
+/// memory. The sign of the output words are both both equal to the algebraic sign of the product.
 ///
 /// Returns the high and low words (rA and rX) of the result in order.
 ///
@@ -164,13 +160,11 @@ pub fn mul(ra: Word, v: Word) -> (Word, Word) {
 
 /// MIX division.
 ///
-/// This behaves in the manner of the MIX `DIV` instruction with `ra` as
-/// rA, `rx` as rX, and `v` as loaded from memory. If an overflow occurs, the
-/// quotient and remainder are guarenteed to be `Word::POS_ZERO`, but general
-/// MIX machines do not require this.
+/// This behaves in the manner of the MIX `DIV` instruction with `ra` as rA, `rx` as rX, and `v` as
+/// loaded from memory. If an overflow occurs, the quotient and remainder are guarenteed to be
+/// `Word::POS_ZERO`, but general MIX machines do not require this.
 ///
-/// Return the quotient (rA), remain (rX), and whether an overflow occurred,
-/// in order.
+/// Return the quotient (rA), remain (rX), and whether an overflow occurred, in order.
 ///
 /// # Examples
 ///
@@ -245,8 +239,8 @@ pub fn div(ra: Word, rx: Word, v: Word) -> (Word, Word, bool) {
 
 /// MIX shift left.
 ///
-/// This behaves in the manner of MIX `SLA` instruction with `ra` as rA and
-/// `bytes` as the unsigned number of bytes to shift.
+/// This behaves in the manner of MIX `SLA` instruction with `ra` as rA and `bytes` as the unsigned
+/// number of bytes to shift.
 ///
 /// # Examples
 ///
@@ -276,8 +270,8 @@ pub fn sla(ra: Word, bytes: u32) -> Word {
 
 /// MIX shift right.
 ///
-/// This behaves in the manner of MIX `SRA` instruction with `ra` as rA and
-/// `bytes` as the unsigned number of bytes to shift.
+/// This behaves in the manner of MIX `SRA` instruction with `ra` as rA and `bytes` as the unsigned
+/// number of bytes to shift.
 ///
 /// # Examples
 ///
@@ -307,8 +301,8 @@ pub fn sra(ra: Word, bytes: u32) -> Word {
 
 /// MIX shift left AX.
 ///
-/// This behaves in the manner of MIX `SLAX` instruction with `ra` as rA, `rx`
-/// as rX, and `bytes` as the unsigned number of bytes to shift.
+/// This behaves in the manner of MIX `SLAX` instruction with `ra` as rA, `rx` as rX, and `bytes` as
+/// the unsigned number of bytes to shift.
 ///
 /// Returns the new rA and rX values, in order.
 ///
@@ -344,8 +338,8 @@ pub fn slax(ra: Word, rx: Word, bytes: u32) -> (Word, Word) {
 
 /// MIX shift right AX.
 ///
-/// This behaves in the manner of MIX `SLAX` instruction with `ra` as rA, `rx`
-/// as rX, and `bytes` as the unsigned number of bytes to shift.
+/// This behaves in the manner of MIX `SLAX` instruction with `ra` as rA, `rx` as rX, and `bytes` as
+/// the unsigned number of bytes to shift.
 ///
 /// Returns the new rA and rX values, in order.
 ///
@@ -381,8 +375,8 @@ pub fn srax(ra: Word, rx: Word, bytes: u32) -> (Word, Word) {
 
 /// MIX shift left circular.
 ///
-/// This behaves in the manner of the MIX `SLC` operation with `ra` as rA,
-/// `rx` as rX, and `bytes` as the unsigned number of bytes to shift.
+/// This behaves in the manner of the MIX `SLC` operation with `ra` as rA, `rx` as rX, and `bytes`
+/// as the unsigned number of bytes to shift.
 ///
 /// Returns the new rA and rX values, in order.
 ///
@@ -418,8 +412,8 @@ pub fn slc(ra: Word, rx: Word, bytes: u32) -> (Word, Word) {
 
 /// MIX shift right circular.
 ///
-/// This behaves in the manner of the MIX `SRC` operation with `ra` as rA,
-/// `rx` as rX, and `bytes` as the unsigned number of bytes to shift.
+/// This behaves in the manner of the MIX `SRC` operation with `ra` as rA, `rx` as rX, and `bytes`
+/// as the unsigned number of bytes to shift.
 ///
 /// Returns the new rA and rX values, in order.
 ///
@@ -455,8 +449,7 @@ pub fn src(ra: Word, rx: Word, bytes: u32) -> (Word, Word) {
 
 /// MIX convert to numeric.
 ///
-/// This behaves in the manner of the MIX `NUM` operation with `ra` as rA and
-/// `rx` as rX.
+/// This behaves in the manner of the MIX `NUM` operation with `ra` as rA and `rx` as rX.
 ///
 /// Returns the new value of rA with the numeric code.
 ///
@@ -499,8 +492,8 @@ pub fn num(ra: Word, rx: Word) -> Word {
 
 /// MIX convert to characters.
 ///
-/// This behaves in the manner of the MIX `CHAR` operation with `ra` as rA
-/// and `rx` as rX. Note that rX is used only to carry its sign to the output.
+/// This behaves in the manner of the MIX `CHAR` operation with `ra` as rA and `rx` as rX. Note that
+/// rX is used only to carry its sign to the output.
 ///
 /// Returns the new values of rA and rX, in order.
 ///
@@ -583,8 +576,7 @@ fn flt_round(mut flt: RawFlt) -> RawFlt {
     let tail = flt.frac & TAIL_MASK;
     let head = flt.frac & !TAIL_MASK;
 
-    // If tail is less than half, or we are rounding down to even, round
-    // down.
+    // If tail is less than half, or we are rounding down to even, round down.
     if tail < TAIL_HALF || (tail == TAIL_HALF && (head & HEAD_ONE == 0)) {
         flt.frac = head;
     } else {

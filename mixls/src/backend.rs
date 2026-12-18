@@ -81,7 +81,7 @@ impl LanguageServer for Backend {
         let TextDocumentItem { uri, language_id, version, text } = params.text_document;
 
         if language_id != MIXAL_LANGUAGE_ID {
-            //  Log warning, but ultimately ignore document.
+            // Log warning, but ultimately ignore document.
             let msg = LogEvent::DidOpenUnknownLanguageId { language_id, uri, version };
             return self.log(msg).await;
         }
@@ -107,8 +107,7 @@ impl LanguageServer for Backend {
     async fn did_change(&self, params: DidChangeTextDocumentParams) {
         let VersionedTextDocumentIdentifier { uri, version } = params.text_document;
 
-        // Mutable reference is exclusive. Likely guarantees server order
-        // consistency in general.
+        // Mutable reference is exclusive. Likely guarantees server order consistency in general.
         if let Some(mut mut_docref) = self.documents.get_mut(&uri) {
             let current_version = mut_docref.version();
             if current_version < version {

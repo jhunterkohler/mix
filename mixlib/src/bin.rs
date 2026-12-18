@@ -1,8 +1,8 @@
 //! A minimal binary serialization format.
 //!
-//! The serialization/deserialization usage is internal for storing programs
-//! on-disk. The only public facing member here [`EncodingError`] which may
-//! be returned on decoding operations contained by a [`std::io::Error`].
+//! The serialization/deserialization usage is internal for storing programs on-disk. The only
+//! public facing member here [`EncodingError`] which may be returned on decoding operations
+//! contained by a [`std::io::Error`].
 
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
@@ -14,14 +14,12 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
-// `Encode` and `Decode` define a simple, length-prefixed little-endian
-// binary encoding for the types used in mixlib's on-disk formats.
-// Multi-byte integers are written least-significant byte first; variable-
-// length collections are written as a `usize` length followed by their
-// elements.
+// `Encode` and `Decode` define a simple, length-prefixed little-endian binary encoding for the
+// types used in mixlib's on-disk formats. Multi-byte integers are written least-significant byte
+// first; variable- length collections are written as a `usize` length followed by their elements.
 
-/// An upper bound for the size of any decoded collection. This could prevent
-/// allocation panics in the case of parsing bad inputs.
+/// An upper bound for the size of any decoded collection. This could prevent allocation panics in
+/// the case of parsing bad inputs.
 const MAX_COLLECTION_SIZE: usize = 32000;
 
 /// Types that can be written in this module's binary format.
@@ -42,10 +40,9 @@ pub(crate) trait Decode: Sized {
 pub struct EncodingError(pub(crate) ());
 
 impl EncodingError {
-    /// Inspects `e` and, if its kind is [`io::ErrorKind::UnexpectedEof`],
-    /// replaces it with an [`EncodingError`]. Useful for mapping the error
-    /// from [`io::Read::read_exact`], as done in the integer [`Decode`]
-    /// impls.
+    /// Inspects `e` and, if its kind is [`io::ErrorKind::UnexpectedEof`], replaces it with an
+    /// [`EncodingError`]. Useful for mapping the error from [`io::Read::read_exact`], as done in
+    /// the integer [`Decode`] impls.
     pub(crate) fn replace_unexpected_eof(e: io::Error) -> io::Error {
         match e.kind() {
             io::ErrorKind::UnexpectedEof => Self(()).into(),
@@ -60,8 +57,8 @@ impl From<EncodingError> for io::Error {
     }
 }
 
-/// Encodes each element in order. The length is fixed by `N`, so unlike
-/// slices, no length prefix is written.
+/// Encodes each element in order. The length is fixed by `N`, so unlike slices, no length prefix is
+/// written.
 impl<T: Encode, const N: usize> Encode for [T; N] {
     fn encode<W: io::Write>(&self, mut w: W) -> io::Result<()> {
         self.iter().try_for_each(|elem| elem.encode(&mut w))
@@ -79,8 +76,8 @@ struct ArrayGuard<'a, T> {
 impl<T> ArrayGuard<'_, T> {
     /// Push `value` to back of uninitialized array.
     unsafe fn push_unchecked(&mut self, value: T) {
-        // SAFETY: `push_unchecked` requires `self.init < self.buf.len()`, so the index is
-        // in bounds and `init + 1` cannot overflow.
+        // SAFETY: `push_unchecked` requires `self.init < self.buf.len()`, so the index is in bounds
+        // and `init + 1` cannot overflow.
         unsafe {
             self.buf.get_unchecked_mut(self.init).write(value);
             self.init = self.init.unchecked_add(1);
@@ -90,30 +87,29 @@ impl<T> ArrayGuard<'_, T> {
 
 impl<T> Drop for ArrayGuard<'_, T> {
     fn drop(&mut self) {
-        // SAFETY: The first `init` elements of `buf` have been initialized by
-        // `push_unchecked`, and are dropped exactly once here.
+        // SAFETY: The first `init` elements of `buf` have been initialized by `push_unchecked`, and
+        // are dropped exactly once here.
         unsafe { self.buf[..self.init].assume_init_drop() };
     }
 }
 
-/// Decodes `N` elements in order, as written by the [`Encode`] impl for
-/// `[T; N]`.
+/// Decodes `N` elements in order, as written by the [`Encode`] impl for `[T; N]`.
 impl<T: Decode, const N: usize> Decode for [T; N] {
     fn decode<R: io::Read>(mut r: R) -> io::Result<Self> {
         let mut buf: [MaybeUninit<T>; N] = [const { MaybeUninit::uninit() }; N];
         let mut guard = ArrayGuard { buf: &mut buf, init: 0 };
 
         for _ in 0..N {
-            // SAFETY: The loop runs `N` times and `guard.buf` has length `N`, so `init < N`
-            // before each push.
+            // SAFETY: The loop runs `N` times and `guard.buf` has length `N`, so `init < N` before
+            // each push.
             unsafe { guard.push_unchecked(T::decode(&mut r)?) };
         }
 
         // Ensure guard's destructor does not run.
         mem::forget(guard);
 
-        // SAFETY: MaybeUninit<T> guarantees same ABI as T. Cannot use regular
-        // transmute since the types are dependent.
+        // SAFETY: MaybeUninit<T> guarantees same ABI as T. Cannot use regular transmute since the
+        // types are dependent.
         unsafe { Ok(mem::transmute_copy(&buf)) }
     }
 }
@@ -126,8 +122,7 @@ impl<T: Encode> Encode for [T] {
     }
 }
 
-/// Implement encoding for all regular integer types, as fixed-width
-/// little-endian bytes.
+/// Implement encoding for all regular integer types, as fixed-width little-endian bytes.
 macro_rules! impl_int_encoding {
     ($($t:ty),*) => {
         $(
@@ -158,16 +153,15 @@ impl Encode for bool {
     }
 }
 
-/// Decodes a single byte written by the [`Encode`] impl, erroring on any
-/// value other than `0` or `1`.
+/// Decodes a single byte written by the [`Encode`] impl, erroring on any value other than `0` or
+/// `1`.
 impl Decode for bool {
     fn decode<R: io::Read>(r: R) -> io::Result<Self> {
         Self::try_from(u8::decode(r)?).map_err(|_| EncodingError(()).into())
     }
 }
 
-/// Encodes as a `bool` tag (`true` for `Some`) followed by the value, if
-/// present.
+/// Encodes as a `bool` tag (`true` for `Some`) followed by the value, if present.
 impl<T: Encode> Encode for Option<T> {
     fn encode<W: io::Write>(&self, mut w: W) -> io::Result<()> {
         self.is_some().encode(&mut w)?;
@@ -198,9 +192,8 @@ impl<T: Encode> Encode for Vec<T> {
 ///
 /// # Errors
 ///
-/// Returns an [`EncodingError`] if the encoded length exceeds
-/// [`MAX_COLLECTION_SIZE`], to avoid an unbounded allocation on malformed
-/// input.
+/// Returns an [`EncodingError`] if the encoded length exceeds [`MAX_COLLECTION_SIZE`], to avoid an
+/// unbounded allocation on malformed input.
 impl<T: Decode> Decode for Vec<T> {
     fn decode<R: io::Read>(mut r: R) -> io::Result<Self> {
         let len = usize::decode(&mut r)?;
@@ -216,8 +209,7 @@ impl<T: Decode> Decode for Vec<T> {
     }
 }
 
-/// Encodes as a `usize` length followed by each key/value pair, in
-/// iteration order.
+/// Encodes as a `usize` length followed by each key/value pair, in iteration order.
 impl<K: Encode, V: Encode, S> Encode for HashMap<K, V, S> {
     fn encode<W: io::Write>(&self, mut w: W) -> io::Result<()> {
         self.len().encode(&mut w)?;
@@ -232,8 +224,8 @@ impl<K: Encode, V: Encode, S> Encode for HashMap<K, V, S> {
 ///
 /// # Errors
 ///
-/// Returns an [`EncodingError`] if the encoded length exceeds
-/// [`MAX_COLLECTION_SIZE`], or if a key appears more than once.
+/// Returns an [`EncodingError`] if the encoded length exceeds [`MAX_COLLECTION_SIZE`], or if a key
+/// appears more than once.
 impl<K, V, S> Decode for HashMap<K, V, S>
 where
     K: Decode + Hash + Eq,
@@ -262,8 +254,7 @@ where
     }
 }
 
-/// Encodes as its UTF-8 bytes: a `usize` length followed by the bytes
-/// themselves.
+/// Encodes as its UTF-8 bytes: a `usize` length followed by the bytes themselves.
 impl Encode for str {
     fn encode<W: io::Write>(&self, w: W) -> io::Result<()> {
         self.as_bytes().encode(w)
@@ -288,11 +279,11 @@ impl Decode for String {
     }
 }
 
-/// Encodes as a `usize` length followed by platform-native code units: UTF-16
-/// (`u16`) elements on Windows, raw (`u8`) bytes on Unix and WASI.
+/// Encodes as a `usize` length followed by platform-native code units: UTF-16 (`u16`) elements on
+/// Windows, raw (`u8`) bytes on Unix and WASI.
 ///
-/// The encoding is platform-dependent, so data encoded on one platform is
-/// not guaranteed to decode correctly on another.
+/// The encoding is platform-dependent, so data encoded on one platform is not guaranteed to decode
+/// correctly on another.
 impl Encode for OsStr {
     #[allow(unused_mut)]
     fn encode<W: io::Write>(&self, mut w: W) -> io::Result<()> {
@@ -321,8 +312,7 @@ impl Encode for OsString {
     }
 }
 
-/// Decodes the platform-native layout written by the [`Encode`] impl for
-/// [`OsStr`].
+/// Decodes the platform-native layout written by the [`Encode`] impl for [`OsStr`].
 impl Decode for OsString {
     fn decode<R: io::Read>(r: R) -> io::Result<Self> {
         cfg_select! {

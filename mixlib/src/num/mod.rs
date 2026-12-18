@@ -1,8 +1,7 @@
 //! MIX numerics.
 //!
-//! Includes fundamental MIX numeric types like [`Word`], and [`Byte`]. All
-//! types are implemented with the assumption that bytes are 6 bits, though
-//! not all MIX systems have this.
+//! Includes fundamental MIX numeric types like [`Word`], and [`Byte`]. All types are implemented
+//! with the assumption that bytes are 6 bits, though not all MIX systems have this.
 
 use std::cmp::Ordering;
 use std::fmt::{self, Write as _};
@@ -84,8 +83,8 @@ impl fmt::Display for Sign {
 
 /// A MIX byte.
 ///
-/// Though a MIX byte can vary in size by its formal definition, we fix our
-/// implementation to a 6 bit binary byte for simplicity.
+/// Though a MIX byte can vary in size by its formal definition, we fix our implementation to a 6
+/// bit binary byte for simplicity.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
 pub struct Byte(u8);
@@ -94,8 +93,7 @@ impl Byte {
     /// The largest value that can be represented by [`Byte`]. Equal to `0`.
     pub const MIN: Self = Self(0);
 
-    /// The smallest value that can be represented by [`Byte`]. Equal to
-    /// (2<sup>6</sup> &minus; 1)
+    /// The smallest value that can be represented by [`Byte`]. Equal to (2<sup>6</sup> &minus; 1)
     pub const MAX: Self = Self(Self::VALUE_MASK);
 
     /// The size of this integer type in bits.
@@ -121,8 +119,7 @@ impl Byte {
         Self(value)
     }
 
-    /// Checked addition. Computes `self + rhs`, returning `None` if overflow
-    /// occurred.
+    /// Checked addition. Computes `self + rhs`, returning `None` if overflow occurred.
     ///
     /// # Examples
     ///
@@ -137,8 +134,7 @@ impl Byte {
         if overflow { None } else { Some(res) }
     }
 
-    /// Checked subtraction. Computes `self - rhs`, returning `None` if
-    /// overflow occurred.
+    /// Checked subtraction. Computes `self - rhs`, returning `None` if overflow occurred.
     ///
     /// ```
     /// use mixlib::{byte, num::Byte};
@@ -151,8 +147,7 @@ impl Byte {
         if overflow { None } else { Some(res) }
     }
 
-    /// Checked multiplication. Computes `self * rhs`, returning `None` if
-    /// overflow occurred.
+    /// Checked multiplication. Computes `self * rhs`, returning `None` if overflow occurred.
     ///
     /// ```
     /// use mixlib::{byte, num::Byte};
@@ -165,8 +160,7 @@ impl Byte {
         if overflow { None } else { Some(res) }
     }
 
-    /// Overflowing addition. Computes `self + rhs`, returning the value and
-    /// carry.
+    /// Overflowing addition. Computes `self + rhs`, returning the value and carry.
     ///
     /// ```
     /// use mixlib::{byte, num::Byte};
@@ -182,8 +176,7 @@ impl Byte {
         (Self(bits), overflow)
     }
 
-    /// Overflowing subtraction. Computes `self + rhs`, returning the value
-    /// and carry.
+    /// Overflowing subtraction. Computes `self + rhs`, returning the value and carry.
     ///
     /// ```
     /// use mixlib::{byte, num::Byte};
@@ -198,8 +191,8 @@ impl Byte {
         (Self(bits), overflow)
     }
 
-    /// Overflowing multiplication. Computes `self * rhs`, returning the value
-    /// and wether an overflow occurred.
+    /// Overflowing multiplication. Computes `self * rhs`, returning the value and wether an
+    /// overflow occurred.
     ///
     /// ```
     /// use mixlib::byte;
@@ -251,19 +244,18 @@ impl Decode for Byte {
 
 /// A MIX short integer.
 ///
-/// We say a `short` is the two byte signed integers used in MIX index
-/// registers and the instruction address parameter.
+/// We say a `short` is the two byte signed integers used in MIX index registers and the instruction
+/// address parameter.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Short(u16);
 
 impl Short {
-    /// The smallest value that can be represented by [`Short`]. Equal to
-    /// &minus;(2<sup>12</sup> &minus; 1).
+    /// The smallest value that can be represented by [`Short`]. Equal to &minus;(2<sup>12</sup>
+    /// &minus; 1).
     pub const MIN: Self = Self(Self::SIGN_MASK | Self::VALUE_MASK);
 
-    /// The largest value that can be represented by [`Short`]. Equal to
-    /// (2<sup>12</sup> &minus; 1).
+    /// The largest value that can be represented by [`Short`]. Equal to (2<sup>12</sup> &minus; 1).
     pub const MAX: Self = Self(Self::VALUE_MASK);
 
     /// Size of this integer type in bits.
@@ -317,8 +309,8 @@ impl Short {
     ///
     /// # Safety
     ///
-    /// This causes undefined behavior if `value < Short::MIN.to_i16()` or
-    /// `value > Short::MAX.to_i16()`.
+    /// This causes undefined behavior if `value < Short::MIN.to_i16()` or `value >
+    /// Short::MAX.to_i16()`.
     ///
     /// # Examples
     ///
@@ -331,8 +323,8 @@ impl Short {
     /// ```
     pub const unsafe fn from_i16_unchecked(value: i16) -> Self {
         debug_assert!(value.unsigned_abs() <= Self::VALUE_MASK);
-        // SAFETY: `value` is in range by this function's safety contract, so the sign
-        // and magnitude passed on are valid.
+        // SAFETY: `value` is in range by this function's safety contract, so the sign and magnitude
+        // passed on are valid.
         unsafe {
             if value >= 0 {
                 Self::from_sign_u16_unchecked(Sign::Plus, value as u16)
@@ -378,8 +370,7 @@ impl Short {
     ///
     /// # Safety
     ///
-    /// This causes undefined behavior if `magnitude >
-    /// Short::MAX.to_i16().unsigned_abs()`.
+    /// This causes undefined behavior if `magnitude > Short::MAX.to_i16().unsigned_abs()`.
     ///
     /// # Examples
     ///
@@ -448,8 +439,8 @@ impl Short {
     pub const fn sign(self) -> Sign {
         let bit = (self.mask_sign() >> Self::BITS) as u8;
 
-        // SAFETY: `bit`, the shifted sign of `self`, is now either `0` or `1`
-        // and thus a valid `Sign`.
+        // SAFETY: `bit`, the shifted sign of `self`, is now either `0` or `1` and thus a valid
+        // `Sign`.
         unsafe { mem::transmute(bit) }
     }
 
@@ -487,8 +478,7 @@ impl Short {
         ]
     }
 
-    /// Returns `true` if `self` is positive or negative zero and `false`
-    /// otherwise.
+    /// Returns `true` if `self` is positive or negative zero and `false` otherwise.
     ///
     /// # Examples
     ///
@@ -511,8 +501,7 @@ impl Short {
         self.mask_value() == 0
     }
 
-    /// Returns `true` if `self` is positive and false if `self` is zero or
-    /// negative.
+    /// Returns `true` if `self` is positive and false if `self` is zero or negative.
     ///
     /// # Examples
     ///
@@ -535,8 +524,7 @@ impl Short {
         self.mask_sign() == 0 && self.mask_value() != 0
     }
 
-    /// Returns `true` if `self` is negative and false if `self` is zero or
-    /// positive.
+    /// Returns `true` if `self` is negative and false if `self` is zero or positive.
     ///
     /// # Examples
     ///
@@ -594,8 +582,7 @@ impl Short {
         Self(self.mask_value())
     }
 
-    /// Checked addition. Computes `self + rhs`, returning `None` if overflow
-    /// occurred.
+    /// Checked addition. Computes `self + rhs`, returning `None` if overflow occurred.
     ///
     /// The sign of `self` is retained if the result is zero.
     ///
@@ -612,8 +599,7 @@ impl Short {
         if overflow { None } else { Some(res) }
     }
 
-    /// Checked subtraction. Computes `self - rhs`, returning `None` if
-    /// overflow occurred.
+    /// Checked subtraction. Computes `self - rhs`, returning `None` if overflow occurred.
     ///
     /// The sign of `self` is retained if the result is zero.
     ///
@@ -630,8 +616,7 @@ impl Short {
         if overflow { None } else { Some(res) }
     }
 
-    /// Checked multiplication. Computes `self * rhs`, returning `None` if
-    /// overflow occurred.
+    /// Checked multiplication. Computes `self * rhs`, returning `None` if overflow occurred.
     ///
     /// The sign of the result is `self.sign() * rhs.sign()`.
     ///
@@ -648,8 +633,7 @@ impl Short {
         if overflow { None } else { Some(res) }
     }
 
-    /// Overflowing addition. Computes `self + rhs`, returning the value and
-    /// carry.
+    /// Overflowing addition. Computes `self + rhs`, returning the value and carry.
     ///
     /// If the result is zero, the sign of `self` is retained.
     pub const fn overflowing_add(self, rhs: Self) -> (Self, bool) {
@@ -672,16 +656,15 @@ impl Short {
         }
     }
 
-    /// Overflowing subtraction. Computes `self + rhs`, returning the value
-    /// and carry.
+    /// Overflowing subtraction. Computes `self + rhs`, returning the value and carry.
     ///
     /// If the result is zero, the sign of `self` is retained.
     pub const fn overflowing_sub(self, rhs: Self) -> (Self, bool) {
         self.overflowing_add(rhs.const_neg())
     }
 
-    /// Overflowing multiplication. Computes `self * rhs`, returning the value
-    /// and wether an overflow occurred.
+    /// Overflowing multiplication. Computes `self * rhs`, returning the value and wether an
+    /// overflow occurred.
     ///
     /// The sign of the result is `self.sign() * rhs.sign()`.
     pub const fn overflowing_mul(self, rhs: Self) -> (Self, bool) {
@@ -809,12 +792,11 @@ impl Decode for Short {
 pub struct Word(u32);
 
 impl Word {
-    /// The largest value that can be represented by [`Word`]. Equal to
-    /// (2<sup>30</sup> &minus; 1).
+    /// The largest value that can be represented by [`Word`]. Equal to (2<sup>30</sup> &minus; 1).
     pub const MAX: Self = Self(Self::VALUE_MASK);
 
-    /// The smallest value that can be represented by [`Word`]. Equal to
-    /// &minus;(2<sup>30</sup> &minus; 1).
+    /// The smallest value that can be represented by [`Word`]. Equal to &minus;(2<sup>30</sup>
+    /// &minus; 1).
     pub const MIN: Self = Self(Self::VALUE_MASK | Self::SIGN_MASK);
 
     /// Size of this integer type in bits.
@@ -868,8 +850,8 @@ impl Word {
     ///
     /// # Safety
     ///
-    /// This causes undefined behavior if `value < Word::MIN.to_i32()` or
-    /// `value > Word::MAX.to_i32()`.
+    /// This causes undefined behavior if `value < Word::MIN.to_i32()` or `value >
+    /// Word::MAX.to_i32()`.
     ///
     /// # Examples
     ///
@@ -932,8 +914,7 @@ impl Word {
     ///
     /// # Safety
     ///
-    /// This causes undefined behavior if `magnitude >
-    /// Word::MAX.to_i32().unsigned_abs()`.
+    /// This causes undefined behavior if `magnitude > Word::MAX.to_i32().unsigned_abs()`.
     ///
     /// # Examples
     ///
@@ -1012,8 +993,8 @@ impl Word {
     pub const fn sign(self) -> Sign {
         let bit = (self.mask_sign() >> Self::BITS) as u8;
 
-        // SAFETY: `bit`, the shifted sign of `self`, is now either `0` or `1`
-        // and thus a valid `Sign`.
+        // SAFETY: `bit`, the shifted sign of `self`, is now either `0` or `1` and thus a valid
+        // `Sign`.
         unsafe { mem::transmute(bit) }
     }
 
@@ -1057,8 +1038,7 @@ impl Word {
         ]
     }
 
-    /// Returns `true` if `self` is positive or negative zero and `false`
-    /// otherwise.
+    /// Returns `true` if `self` is positive or negative zero and `false` otherwise.
     ///
     /// # Examples
     ///
@@ -1081,8 +1061,7 @@ impl Word {
         self.mask_value() == 0
     }
 
-    /// Returns `true` if `self` is positive and false if `self` is zero or
-    /// negative.
+    /// Returns `true` if `self` is positive and false if `self` is zero or negative.
     ///
     /// # Examples
     ///
@@ -1105,8 +1084,7 @@ impl Word {
         self.mask_sign() == 0 && self.mask_value() != 0
     }
 
-    /// Returns `true` if `self` is negative and false if `self` is zero or
-    /// positive.
+    /// Returns `true` if `self` is negative and false if `self` is zero or positive.
     ///
     /// # Examples
     ///
@@ -1163,8 +1141,7 @@ impl Word {
         Self(self.mask_value())
     }
 
-    /// Checked addition. Computes `self + rhs`, returning `None` if overflow
-    /// occurred.
+    /// Checked addition. Computes `self + rhs`, returning `None` if overflow occurred.
     ///
     /// The sign of `self` is retained if the result is zero.
     ///
@@ -1183,8 +1160,7 @@ impl Word {
         if overflow { None } else { Some(res) }
     }
 
-    /// Checked subtraction. Computes `self - rhs`, returning `None` if
-    /// overflow occurred.
+    /// Checked subtraction. Computes `self - rhs`, returning `None` if overflow occurred.
     ///
     /// The sign of `self` is retained if the result is zero.
     ///
@@ -1203,8 +1179,7 @@ impl Word {
         if overflow { None } else { Some(res) }
     }
 
-    /// Checked multiplication. Computes `self * rhs`, returning `None` if
-    /// overflow occurred.
+    /// Checked multiplication. Computes `self * rhs`, returning `None` if overflow occurred.
     ///
     /// The sign of the result is `self.sign() * rhs.sign()`.
     ///
@@ -1222,8 +1197,7 @@ impl Word {
         if overflow { None } else { Some(res) }
     }
 
-    /// Overflowing addition. Computes `self + rhs`, returning the value and
-    /// carry.
+    /// Overflowing addition. Computes `self + rhs`, returning the value and carry.
     ///
     /// If the result is zero, the sign of `self` is retained.
     pub const fn overflowing_add(self, rhs: Self) -> (Self, bool) {
@@ -1246,16 +1220,15 @@ impl Word {
         }
     }
 
-    /// Overflowing subtraction. Computes `self + rhs`, returning the value
-    /// and carry.
+    /// Overflowing subtraction. Computes `self + rhs`, returning the value and carry.
     ///
     /// If the result is zero, the sign of `self` is retained.
     pub const fn overflowing_sub(self, rhs: Self) -> (Self, bool) {
         self.overflowing_add(rhs.const_neg())
     }
 
-    /// Overflowing multiplication. Computes `self * rhs`, returning the value
-    /// and wether an overflow occurred.
+    /// Overflowing multiplication. Computes `self * rhs`, returning the value and wether an
+    /// overflow occurred.
     ///
     /// The sign of the result is `self.sign() * rhs.sign()`.
     pub const fn overflowing_mul(self, rhs: Self) -> (Self, bool) {
@@ -1269,12 +1242,10 @@ impl Word {
         (Self(res_sign | res_value), overflow)
     }
 
-    /// Returns the value of `self` as if loaded from memory by a MIX machine
-    /// with the valid field specification `field`, or returns `None` for an
-    /// invalid field specification.
+    /// Returns the value of `self` as if loaded from memory by a MIX machine with the valid field
+    /// specification `field`, or returns `None` for an invalid field specification.
     ///
-    /// Valid field specifications are bytes F &equals; 8L &plus; R where
-    /// 0 &le; L &le; R &le; 5.
+    /// Valid field specifications are bytes F &equals; 8L &plus; R where 0 &le; L &le; R &le; 5.
     ///
     /// # Examples
     ///
@@ -1294,12 +1265,10 @@ impl Word {
         Self(sign_bit | value_bits)
     }
 
-    /// Returns the value of `self` as if the value of `value` has been stored
-    /// over it with the valid field specification `field`, or returns `None`
-    /// for an invalid field specification.
+    /// Returns the value of `self` as if the value of `value` has been stored over it with the
+    /// valid field specification `field`, or returns `None` for an invalid field specification.
     ///
-    /// Valid field specifications are bytes F &equals; 8L &plus; R where
-    /// 0 &le; L &le; R &le; 5.
+    /// Valid field specifications are bytes F &equals; 8L &plus; R where 0 &le; L &le; R &le; 5.
     ///
     /// # Examples
     ///
@@ -1511,21 +1480,19 @@ impl Decode for Word {
 
 /// A MIX location counter.
 ///
-/// This represents the location counter &circledast; used in Knuth's
-/// description of the MIX assembly process. It is essentially an unsigned two
-/// byte MIX number. It is used often to represent values that can potentially
-/// be memory addresses, but not always.
+/// This represents the location counter &circledast; used in Knuth's description of the MIX
+/// assembly process. It is essentially an unsigned two byte MIX number. It is used often to
+/// represent values that can potentially be memory addresses, but not always.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default, Hash)]
 pub struct LocationCounter(u16);
 
 impl LocationCounter {
-    /// The smallest value that can be represented by [`LocationCounter`].
-    /// Equal to 0.
+    /// The smallest value that can be represented by [`LocationCounter`]. Equal to 0.
     pub const MIN: Self = Self(0);
 
-    /// The largest value that can be represented by [`LocationCounter`]. Equal
-    /// to (2<sup>12</sup> &minus; 1).
+    /// The largest value that can be represented by [`LocationCounter`]. Equal to (2<sup>12</sup>
+    /// &minus; 1).
     pub const MAX: Self = Self((1 << 12) - 1);
 
     /// Converts a [`MemoryAddress`] to `usize`.
@@ -1542,8 +1509,7 @@ impl LocationCounter {
     ///
     /// # Safety
     ///
-    /// This results in undefined behavior if `value >
-    /// LocationCounter::MAX.to_usize()`.
+    /// This results in undefined behavior if `value > LocationCounter::MAX.to_usize()`.
     pub const unsafe fn from_usize_unchecked(value: usize) -> Self {
         debug_assert!(value <= Self::MAX.to_usize());
         Self(value as u16)
@@ -1626,11 +1592,9 @@ const FIELD_SPEC_MASKS: [Option<FieldSpecMasks>; 64] = {
     masks
 };
 
-/// Error returned by [`FieldSpec::try_from`] when a byte is not a valid field
-/// specification.
+/// Error returned by [`FieldSpec::try_from`] when a byte is not a valid field specification.
 ///
-/// Valid field specifications are bytes F &equals; 8L &plus; R where
-/// 0 &le; L &le; R &le; 5.
+/// Valid field specifications are bytes F &equals; 8L &plus; R where 0 &le; L &le; R &le; 5.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Error)]
 #[error("invalid field specification")]
 pub struct InvalidFieldSpecError(());
@@ -1658,9 +1622,8 @@ impl FieldSpec {
     }
 
     const fn masks(self) -> FieldSpecMasks {
-        // SAFETY: A `FieldSpec` is only constructed from a valid byte, and
-        // `FIELD_SPEC_MASKS` has an entry for every valid one. The byte is
-        // also less than 64, so the index is in bounds.
+        // SAFETY: A `FieldSpec` is only constructed from a valid byte, and `FIELD_SPEC_MASKS` has
+        // an entry for every valid one. The byte is also less than 64, so the index is in bounds.
         unsafe { FIELD_SPEC_MASKS[self.byte as usize].unwrap_unchecked() }
     }
 }

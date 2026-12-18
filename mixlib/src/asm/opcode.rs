@@ -4,9 +4,8 @@ use crate::num::Byte;
 
 /// Operation code of a MIX instruction.
 ///
-/// This code is not unique to each machine operation, but a field in the
-/// instruction specification. See [`Op`] for a complete list of
-/// operations.
+/// This code is not unique to each machine operation, but a field in the instruction specification.
+/// See [`Op`] for a complete list of operations.
 ///
 /// [`Op`]: crate::asm::Op
 #[repr(u8)]
@@ -90,8 +89,7 @@ pub enum OpCode {
     Out = 37,
     /// JRED(0)
     JumpReady = 38,
-    /// JMP(0), JSJ(1), JOV(2), JNOV(3), JL(4), JE(5), JG(6), JGE(7), JNE(8),
-    /// JLE(8)
+    /// JMP(0), JSJ(1), JOV(2), JNOV(3), JL(4), JE(5), JG(6), JGE(7), JNE(8), JLE(8)
     Jump = 39,
     /// JAN(0), JAZ(1), JAP(2), JANN(3), JANZ(4), JANP(5), JAE(6), JAO(7)
     JumpA = 40,
@@ -150,8 +148,7 @@ impl OpCode {
     }
 
     pub const fn from_byte(value: Byte) -> Self {
-        // SAFETY: `OpCode` covers every 6-bit `Byte` value, so any `Byte` is a valid
-        // discriminant.
+        // SAFETY: `OpCode` covers every 6-bit `Byte` value, so any `Byte` is a valid discriminant.
         unsafe { transmute(value) }
     }
 }

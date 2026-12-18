@@ -58,8 +58,7 @@ impl DeviceOpList {
 #[error("no device")]
 pub struct NoDeviceError;
 
-/// Error returned when a read from memory conflicts with an unfinished device
-/// operation.
+/// Error returned when a read from memory conflicts with an unfinished device operation.
 #[derive(Debug, Error)]
 #[error("read conflicts with device unit {}", .unit.to_usize())]
 pub struct ReadConflictError {
@@ -67,8 +66,7 @@ pub struct ReadConflictError {
     pub unit: DeviceUnit,
 }
 
-/// Error returned when a write to memory conflicts with an unfinished device
-/// operation.
+/// Error returned when a write to memory conflicts with an unfinished device operation.
 #[derive(Debug, Error)]
 #[error("write conflicts with device unit {}", .unit.to_usize())]
 pub struct WriteConflictError {
@@ -164,8 +162,8 @@ impl Bus {
     ) -> Result<(), NoDeviceError> {
         self.wait(unit)?;
 
-        // SAFETY: `self.wait(unit)?` returned `Ok`, so a device is present at `unit`
-        // and it is idle.
+        // SAFETY: `self.wait(unit)?` returned `Ok`, so a device is present at `unit` and it is
+        // idle.
         unsafe {
             let dev = self.devices.get_mut(unit).unwrap();
             dev.control(arg, block);
@@ -184,8 +182,8 @@ impl Bus {
         self.wait(unit)?;
         self.check_write(range)?;
 
-        // SAFETY: `self.wait(unit)?` returned `Ok`, so a device is present at `unit`
-        // and idle. The destination range was checked by `check_write`.
+        // SAFETY: `self.wait(unit)?` returned `Ok`, so a device is present at `unit` and idle. The
+        // destination range was checked by `check_write`.
         unsafe {
             let dev = self.devices.get_mut(unit).unwrap_unchecked();
             dev.input(block);
@@ -204,8 +202,8 @@ impl Bus {
         self.wait(unit)?;
         self.check_read(range)?;
 
-        // SAFETY: `self.wait(unit)?` returned `Ok`, so a device is present at `unit`
-        // and idle. The source range was checked by `check_read`.
+        // SAFETY: `self.wait(unit)?` returned `Ok`, so a device is present at `unit` and idle. The
+        // source range was checked by `check_read`.
         unsafe {
             let dev = self.devices.get_mut(unit).unwrap_unchecked();
             dev.buf_mut().copy_from_slice(&self.memory[range]);
@@ -222,8 +220,8 @@ impl Bus {
 
         if let Some((pos, op)) = self.device_ops.unit_pos_op(unit) {
             if let DeviceOpKind::Input(range) = op.kind {
-                // SAFETY: `dev.wait()` has completed, so the device's buffer is not being
-                // written to.
+                // SAFETY: `dev.wait()` has completed, so the device's buffer is not being written
+                // to.
                 self.memory[range].copy_from_slice(unsafe { dev.buf() });
             }
 

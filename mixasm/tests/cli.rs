@@ -263,8 +263,8 @@ fn crlf_sources_assemble() {
     assert_eq!(crlf.sections(), lf.sections());
 }
 
-/// Each example under the workspace's `examples/` must keep failing with the errors it exists
-/// to demonstrate.
+/// Each example under the workspace's `examples/` must keep failing with the errors it exists to
+/// demonstrate.
 #[test]
 fn example_files_report_the_errors_they_demonstrate() {
     let examples: &[(&str, &[&str])] = &[

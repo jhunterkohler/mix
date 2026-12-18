@@ -1,7 +1,7 @@
 //! MIX's input-output device system.
 //!
-//! MIX addresses each peripheral device by a unit number 0 through 20,
-//! grouped into the following classes (see Knuth, *TAOCP* Vol. 1, §1.3.1):
+//! MIX addresses each peripheral device by a unit number 0 through 20, grouped into the following
+//! classes (see Knuth, *TAOCP* Vol. 1, §1.3.1):
 //!
 //! | Unit | Device                                 | Block size |
 //! |------|-----------------------------------------|------------|
@@ -13,15 +13,13 @@
 //! | 19   | Typewriter terminal                      | 14 words   |
 //! | 20   | Paper tape                               | 14 words   |
 //!
-//! Tape and disk/drum units transfer whole [`Word`]s in a binary format;
-//! every other unit transfers MIX characters, five per word, one line
-//! (terminated by `\n`, or by `\r` on the terminal) per block. On character
-//! input, bytes past the end of a short line are filled with blanks and the
-//! sign of every word is set to plus; on character output, word signs are
-//! ignored.
+//! Tape and disk/drum units transfer whole [`Word`]s in a binary format; every other unit transfers
+//! MIX characters, five per word, one line (terminated by `\n`, or by `\r` on the terminal) per
+//! block. On character input, bytes past the end of a short line are filled with blanks and the
+//! sign of every word is set to plus; on character output, word signs are ignored.
 //!
-//! The device adapters included function synchronously and thus are always
-//! ready unlike real MIX hardware.
+//! The device adapters included function synchronously and thus are always ready unlike real MIX
+//! hardware.
 
 use std::error;
 use std::fmt;
@@ -32,13 +30,12 @@ use crate::bin::{Decode, Encode, EncodingError};
 use crate::char::Char;
 use crate::num::{Byte, Short, Sign, Word};
 
-/// Number of bytes used to encode one [`Word`] in the binary format used by
-/// [`Tape`] and [`Disk`]. Block byte offsets are this many times a device's
-/// [`DeviceKind::block_size`].
+/// Number of bytes used to encode one [`Word`] in the binary format used by [`Tape`] and [`Disk`].
+/// Block byte offsets are this many times a device's [`DeviceKind::block_size`].
 const WORD_ENCODED_LEN: usize = 4;
 
-/// Error returned by [`DeviceUnit::try_from`] when a value is not a valid
-/// unit number (i.e., greater than [`DeviceUnit::MAX`]).
+/// Error returned by [`DeviceUnit::try_from`] when a value is not a valid unit number (i.e.,
+/// greater than [`DeviceUnit::MAX`]).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct DeviceUnitTryFromError(());
 
@@ -50,8 +47,8 @@ impl fmt::Display for DeviceUnitTryFromError {
 
 impl error::Error for DeviceUnitTryFromError {}
 
-/// A MIX device unit number, from 0 ([`Tape0`](DeviceUnit::Tape0)) through
-/// 20 ([`PaperTape`](DeviceUnit::PaperTape)).
+/// A MIX device unit number, from 0 ([`Tape0`](DeviceUnit::Tape0)) through 20
+/// ([`PaperTape`](DeviceUnit::PaperTape)).
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum DeviceUnit {
@@ -82,16 +79,15 @@ impl DeviceUnit {
     /// Lowest valid unit number ([`Tape0`](DeviceUnit::Tape0), unit 0).
     pub const MIN: DeviceUnit = DeviceUnit::Tape0;
 
-    /// Highest valid unit number ([`PaperTape`](DeviceUnit::PaperTape), unit
-    /// 20).
+    /// Highest valid unit number ([`PaperTape`](DeviceUnit::PaperTape), unit 20).
     pub const MAX: DeviceUnit = DeviceUnit::PaperTape;
 
     pub const fn to_usize(self) -> usize {
         self as usize
     }
 
-    /// Converts a unit number to a [`DeviceUnit`], or `None` if `value` is
-    /// greater than [`DeviceUnit::MAX`].
+    /// Converts a unit number to a [`DeviceUnit`], or `None` if `value` is greater than
+    /// [`DeviceUnit::MAX`].
     pub const fn from_usize(value: usize) -> Option<DeviceUnit> {
         if value <= DeviceUnit::MAX as usize {
             // SAFETY: Just ensured `value` is a valid device unit.
@@ -170,8 +166,8 @@ impl TryFrom<Byte> for DeviceUnit {
 
 /// The class of peripheral device identified by a [`DeviceUnit`].
 ///
-/// Every unit within a class shares the same block size and transfer mode;
-/// see [`DeviceKind::block_size`] and [`DeviceKind::mode`].
+/// Every unit within a class shares the same block size and transfer mode; see
+/// [`DeviceKind::block_size`] and [`DeviceKind::mode`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DeviceKind {
     Tape,
@@ -184,9 +180,8 @@ pub enum DeviceKind {
 }
 
 impl DeviceKind {
-    /// Returns the fixed number of words transferred by a single `IN` or
-    /// `OUT` instruction on this class of device (see the table in the
-    /// [module documentation](self)).
+    /// Returns the fixed number of words transferred by a single `IN` or `OUT` instruction on this
+    /// class of device (see the table in the [module documentation](self)).
     pub const fn block_size(self) -> usize {
         use DeviceKind::*;
         match self {
@@ -197,9 +192,8 @@ impl DeviceKind {
         }
     }
 
-    /// Returns whether this device transfers data as binary [`Word`]s
-    /// ([`DeviceMode::Word`], tape and disk/drum) or as MIX characters
-    /// ([`DeviceMode::Char`], every other unit).
+    /// Returns whether this device transfers data as binary [`Word`]s ([`DeviceMode::Word`], tape
+    /// and disk/drum) or as MIX characters ([`DeviceMode::Char`], every other unit).
     pub const fn mode(self) -> DeviceMode {
         use DeviceKind::*;
         match self {
@@ -231,17 +225,14 @@ pub enum DeviceMode {
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DeviceErrorKind {
-    /// The data slice passed to [`Device::input`] or [`Device::output`] did
-    /// not match the device's [`DeviceKind::block_size`].
+    /// The data slice passed to [`Device::input`] or [`Device::output`] did not match the device's
+    /// [`DeviceKind::block_size`].
     InvalidBlockSize,
-    /// A binary word read from a [`Tape`] or [`Disk`] was not validly
-    /// encoded.
+    /// A binary word read from a [`Tape`] or [`Disk`] was not validly encoded.
     InvalidInputWord,
-    /// A character read from a character device was not a valid MIX
-    /// character.
+    /// A character read from a character device was not a valid MIX character.
     InvalidInputChar,
-    /// A word byte written to a character device was not a valid MIX
-    /// character.
+    /// A word byte written to a character device was not a valid MIX character.
     InvalidOutputChar,
     /// [`Device::input`] is not supported by this device.
     InputUnsupported,
@@ -307,8 +298,7 @@ impl DeviceError {
         self.inner.as_deref()
     }
 
-    /// Returns a mutable reference to the inner error wrapped by this error,
-    /// if any.
+    /// Returns a mutable reference to the inner error wrapped by this error, if any.
     pub fn get_mut(
         &mut self,
     ) -> Option<&mut (dyn error::Error + Send + Sync + 'static)> {
@@ -348,45 +338,43 @@ impl fmt::Display for DeviceError {
 
 impl error::Error for DeviceError {}
 
-/// A specialized [`Result`](std::result::Result) type for [`Device`]
-/// operations.
+/// A specialized [`Result`](std::result::Result) type for [`Device`] operations.
 pub type DeviceResult<T> = std::result::Result<T, DeviceError>;
 
 /// A MIX peripheral device.
 ///
-/// Every method here executes synchronously and represents the effect of one
-/// `IN`, `OUT`, or `IOC` instruction against this unit; see the
-/// [module documentation](self) and Knuth, *TAOCP* Vol. 1, §1.3.1.
+/// Every method here executes synchronously and represents the effect of one `IN`, `OUT`, or `IOC`
+/// instruction against this unit; see the [module documentation](self) and Knuth, *TAOCP* Vol. 1,
+/// §1.3.1.
 pub trait Device {
     /// Returns this device's [`DeviceKind`].
     fn kind(&self) -> DeviceKind;
 
     /// Performs an `IN` instruction: fills `data` from the device.
     ///
-    /// `data.len()` must equal [`DeviceKind::block_size`] for this device's
-    /// kind, or [`ErrorKind::InvalidBlockSize`] is returned. `block` carries
-    /// the contents of index register `rX`; it is used only by devices whose
-    /// transfers are addressed by block number (currently [`Disk`]) and is
-    /// ignored otherwise.
+    /// `data.len()` must equal [`DeviceKind::block_size`] for this device's kind, or
+    /// [`ErrorKind::InvalidBlockSize`] is returned. `block` carries the contents of index register
+    /// `rX`; it is used only by devices whose transfers are addressed by block number (currently
+    /// [`Disk`]) and is ignored otherwise.
     fn input(&mut self, data: &mut [Word], block: Word) -> DeviceResult<()>;
 
     /// Performs an `OUT` instruction: writes `data` to the device.
     ///
-    /// See [`Device::input`] for the meaning of `block` and the
-    /// [`ErrorKind::InvalidBlockSize`] requirement on `data.len()`.
+    /// See [`Device::input`] for the meaning of `block` and the [`ErrorKind::InvalidBlockSize`]
+    /// requirement on `data.len()`.
     fn output(&mut self, data: &[Word], block: Word) -> DeviceResult<()>;
 
-    /// Performs an `IOC` instruction, whose effect is device-specific (see
-    /// each device's [`Device`] impl). `arg` carries the instruction's
-    /// address field `M`; `block` carries `rX`, as in [`Device::input`].
+    /// Performs an `IOC` instruction, whose effect is device-specific (see each device's [`Device`]
+    /// impl). `arg` carries the instruction's address field `M`; `block` carries `rX`, as in
+    /// [`Device::input`].
     fn control(&mut self, arg: Short, block: Word) -> DeviceResult<()>;
 
-    /// Returns whether the device is ready, i.e., not busy with a previous
-    /// operation (as tested by `JRED`/`JBUS`).
+    /// Returns whether the device is ready, i.e., not busy with a previous operation (as tested by
+    /// `JRED`/`JBUS`).
     ///
-    /// Because every device here completes its work synchronously before
-    /// returning from [`Device::input`], [`Device::output`], and
-    /// [`Device::control`], this always returns `Ok(true)`.
+    /// Because every device here completes its work synchronously before returning from
+    /// [`Device::input`], [`Device::output`], and [`Device::control`], this always returns
+    /// `Ok(true)`.
     fn ready(&self) -> DeviceResult<bool>;
 }
 
@@ -462,9 +450,9 @@ fn input_char_to_mix_byte(c: char) -> DeviceResult<Byte> {
 
 /// Read one line as MIX characters, blank-padding to `dest`'s block size.
 ///
-/// A line ends at `\n`, at EOF, or (for [`DeviceKind::Terminal`] only) at
-/// `\r`, matching a typewriter's carriage return. Any words past the end of
-/// the line are filled with blanks. Contents of `buf` are not preserved.
+/// A line ends at `\n`, at EOF, or (for [`DeviceKind::Terminal`] only) at `\r`, matching a
+/// typewriter's carriage return. Any words past the end of the line are filled with blanks.
+/// Contents of `buf` are not preserved.
 fn read_chars(
     kind: DeviceKind,
     mut r: impl BufRead,
@@ -506,17 +494,15 @@ fn read_chars(
 
 /// A magnetic tape unit (device numbers 0-7).
 ///
-/// Tape is addressed sequentially; [`Device::control`]'s `arg` rewinds to
-/// the start of the tape (`arg == 0`), or skips `arg` blocks forward
-/// (`arg > 0`), or skips `-arg` blocks backward, clipped to the start of the
-/// tape (`arg < 0`). `block` is ignored.
+/// Tape is addressed sequentially; [`Device::control`]'s `arg` rewinds to the start of the tape
+/// (`arg == 0`), or skips `arg` blocks forward (`arg > 0`), or skips `-arg` blocks backward,
+/// clipped to the start of the tape (`arg < 0`). `block` is ignored.
 pub struct Tape<I: ?Sized> {
     inner: I,
 }
 
 impl<I: Read + Write + Seek> Tape<I> {
-    /// Creates a new tape device backed by `inner`, initially positioned at
-    /// the start of the tape.
+    /// Creates a new tape device backed by `inner`, initially positioned at the start of the tape.
     pub fn new(inner: I) -> Tape<I> {
         Self { inner }
     }
@@ -556,8 +542,7 @@ impl<I: Read + Write + Seek + ?Sized> Device for Tape<I> {
         let byte_offset = i64::from(arg)
             * (self.kind().block_size() * WORD_ENCODED_LEN) as i64;
 
-        // Must handle seeking to negative positions, which the `Seek`
-        // trait considers an error.
+        // Must handle seeking to negative positions, which the `Seek` trait considers an error.
         if byte_offset == 0
             || (byte_offset < 0
                 && self.inner.stream_position()? <= byte_offset.unsigned_abs())
@@ -577,9 +562,8 @@ impl<I: Read + Write + Seek + ?Sized> Device for Tape<I> {
 
 /// A disk or drum unit (device numbers 8-15).
 ///
-/// Transfers are addressed by block, given by `block` (the contents of
-/// index register `rX`) on [`Device::input`], [`Device::output`], and
-/// [`Device::control`]. `arg` is ignored.
+/// Transfers are addressed by block, given by `block` (the contents of index register `rX`) on
+/// [`Device::input`], [`Device::output`], and [`Device::control`]. `arg` is ignored.
 pub struct Disk<I: Read + Write + Seek + ?Sized> {
     inner: I,
 }
@@ -749,9 +733,8 @@ impl<I: Write + ?Sized> Device for CardPunch<I> {
 
 /// A line printer (device 18).
 ///
-/// Output only; [`Device::input`] returns [`ErrorKind::InputUnsupported`].
-/// [`Device::control`] advances to the top of the next page, approximated
-/// here by writing a blank line.
+/// Output only; [`Device::input`] returns [`ErrorKind::InputUnsupported`]. [`Device::control`]
+/// advances to the top of the next page, approximated here by writing a blank line.
 pub struct LinePrinter<I: Write + ?Sized> {
     inner: I,
 }
@@ -859,16 +842,16 @@ impl<I: BufRead + Write + ?Sized> Device for Terminal<I> {
 
 /// A paper tape unit (device 20).
 ///
-/// Supports both input and output. [`Device::control`] rewinds the tape;
-/// `arg` and `block` are ignored.
+/// Supports both input and output. [`Device::control`] rewinds the tape; `arg` and `block` are
+/// ignored.
 pub struct PaperTape<I: BufRead + Write + Seek + ?Sized> {
     buf: String,
     inner: I,
 }
 
 impl<I: BufRead + Write + Seek> PaperTape<I> {
-    /// Creates a new paper tape device backed by `inner`, initially
-    /// positioned at the start of the tape.
+    /// Creates a new paper tape device backed by `inner`, initially positioned at the start of the
+    /// tape.
     pub fn new(inner: I) -> PaperTape<I> {
         Self { buf: String::new(), inner }
     }

@@ -35,8 +35,7 @@ impl MemoryAddress {
     ///
     /// # Safety
     ///
-    /// This results in undefined behavior if `value >
-    /// MemoryAddress::MAX.to_usize()`.
+    /// This results in undefined behavior if `value > MemoryAddress::MAX.to_usize()`.
     pub const unsafe fn from_usize_unchecked(value: usize) -> Self {
         debug_assert!(value <= Self::MAX.to_usize());
         Self(value as u16)
@@ -142,8 +141,8 @@ impl Memory {
     pub const LEN: usize = 4000;
 
     pub fn new() -> Self {
-        // SAFETY: All-zero bytes are a valid `[Word; LEN]`, since `Word` is a
-        // `repr(transparent)` `u32`.
+        // SAFETY: All-zero bytes are a valid `[Word; LEN]`, since `Word` is a `repr(transparent)`
+        // `u32`.
         Self { data: unsafe { Box::new_zeroed().assume_init() } }
     }
 
@@ -207,16 +206,16 @@ impl Index<MemoryRange> for Memory {
     type Output = [Word];
 
     fn index(&self, index: MemoryRange) -> &Self::Output {
-        // SAFETY: `MemoryRange` only holds addresses at most 3999, so the range lies
-        // within `Memory::LEN`.
+        // SAFETY: `MemoryRange` only holds addresses at most 3999, so the range lies within
+        // `Memory::LEN`.
         unsafe { self.data.get_unchecked(index.to_range_usize()) }
     }
 }
 
 impl IndexMut<MemoryRange> for Memory {
     fn index_mut(&mut self, index: MemoryRange) -> &mut Self::Output {
-        // SAFETY: `MemoryRange` only holds addresses at most 3999, so the range lies
-        // within `Memory::LEN`.
+        // SAFETY: `MemoryRange` only holds addresses at most 3999, so the range lies within
+        // `Memory::LEN`.
         unsafe { self.data.get_unchecked_mut(index.to_range_usize()) }
     }
 }

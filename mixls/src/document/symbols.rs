@@ -333,8 +333,8 @@ impl<'a> Factory<'a> {
     }
 
     fn on_future_ref(&mut self, span: Span, symbol: Symbol) {
-        // A nonlocal future reference can be to the location of its own line,
-        // which is already active. A local one is always to a later line.
+        // A nonlocal future reference can be to the location of its own line, which is already
+        // active. A local one is always to a later line.
         if let Symbol::NonLocal(_) = symbol
             && let Some(entry) = self.active_symbols.get_mut(&symbol)
         {

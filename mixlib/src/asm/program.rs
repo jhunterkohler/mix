@@ -156,16 +156,15 @@ impl ProgramDebugInfo {
         &self.source_map
     }
 
-    /// The path of the source code. This is optional since the code may have
-    /// not been compiled from a file.
+    /// The path of the source code. This is optional since the code may have not been compiled from
+    /// a file.
     pub fn source_path(&self) -> Option<&Path> {
         self.source_path.as_deref()
     }
 
-    /// A hash of the source code. This is used heuristically to determine
-    /// equality in place of storing the entire source code. If the source of
-    /// some file at [`source_path`] hashes to the same as [`source_hash`],
-    /// then we assume that this the file has not been changed.
+    /// A hash of the source code. This is used heuristically to determine equality in place of
+    /// storing the entire source code. If the source of some file at [`source_path`] hashes to the
+    /// same as [`source_hash`], then we assume that this the file has not been changed.
     ///
     /// [`source_path`]: Self::source_path
     /// [`source_hash`]: Self::source_hash
@@ -242,8 +241,8 @@ impl SymbolDebugInfo {
         self.symbol
     }
 
-    /// The definition of the symbol. Since future references can be left
-    /// undefined, this is optional.
+    /// The definition of the symbol. Since future references can be left undefined, this is
+    /// optional.
     pub fn definition(&self) -> Option<Span> {
         self.definition
     }

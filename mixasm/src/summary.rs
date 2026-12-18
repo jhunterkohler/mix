@@ -36,8 +36,7 @@ impl Summary {
                 },
             ));
 
-        // `SourceMapEntry::line_no` is zero-indexed; we display one-indexed
-        // lines.
+        // `SourceMapEntry::line_no` is zero-indexed; we display one-indexed lines.
         let line_map = HashMap::<MemoryAddress, usize>::from_iter(
             program_debug_info
                 .source_map()

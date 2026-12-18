@@ -34,8 +34,7 @@ macro_rules! define_char {
             /// Highest value character.
             pub const MAX: Char = Char::Apostrophe;
 
-            /// The maximum number of bytes required to encode a [`Char`] in
-            /// UTF-8.
+            /// The maximum number of bytes required to encode a [`Char`] in UTF-8.
             pub const MAX_LEN_UTF8: usize = 2;
 
             /// Converts the character to the standard unicode [`char`] type.
@@ -56,13 +55,11 @@ macro_rules! define_char {
                 }
             }
 
-            /// Converts a mix character to the standard unicode [`char`] with
-            /// project's convenience replacements. This guarentees the output
-            /// is also ascii.
+            /// Converts a mix character to the standard unicode [`char`] with project's convenience
+            /// replacements. This guarentees the output is also ascii.
             ///
-            /// The replacements are `'~'` for [`Char::CapitalDelta`],
-            /// `'['` for [`Char::CapitalSigma`], and `'#'` for
-            /// [`Char::CapitalPi`].
+            /// The replacements are `'~'` for [`Char::CapitalDelta`], `'['` for
+            /// [`Char::CapitalSigma`], and `'#'` for [`Char::CapitalPi`].
             ///
             /// # Examples
             ///
@@ -97,8 +94,8 @@ macro_rules! define_char {
                 }
             }
 
-            /// Converts a standard unicode [`char`] to a MIX character,
-            /// returning [`None`] when the character is invalid.
+            /// Converts a standard unicode [`char`] to a MIX character, returning [`None`] when the
+            /// character is invalid.
             ///
             /// # Examples
             ///
@@ -118,14 +115,12 @@ macro_rules! define_char {
                 }
             }
 
-            /// Converts a standard unicode [`char`] to a MIX character using
-            /// the project's convenience replacements, returning [`None`] when
-            /// a character is invalid.
+            /// Converts a standard unicode [`char`] to a MIX character using the project's
+            /// convenience replacements, returning [`None`] when a character is invalid.
             ///
-            /// The replacements are `'~'` for [`Char::CapitalDelta`],
-            /// `'['` for [`Char::CapitalSigma`], and `'#'` for
-            /// [`Char::CapitalPi`]. Note that the exact unicode characters are
-            /// still accepted.
+            /// The replacements are `'~'` for [`Char::CapitalDelta`], `'['` for
+            /// [`Char::CapitalSigma`], and `'#'` for [`Char::CapitalPi`]. Note that the exact
+            /// unicode characters are still accepted.
             ///
             /// # Examples
             ///
@@ -182,9 +177,8 @@ macro_rules! define_char {
                 }
             }
 
-            /// Converts a digit (0 through 9) into the corresponding character
-            /// ([`Char::Digit0`] through [`Char::Digit9`]), or returns `None`
-            /// otherwise.
+            /// Converts a digit (0 through 9) into the corresponding character ([`Char::Digit0`]
+            /// through [`Char::Digit9`]), or returns `None` otherwise.
             ///
             /// # Examples
             ///
@@ -204,14 +198,13 @@ macro_rules! define_char {
                 }
             }
 
-            /// Encodes this character as UTF-8 into the provided byte buffer,
-            /// and then returns the subslice of the buffer that contains the
-            /// encoded character.
+            /// Encodes this character as UTF-8 into the provided byte buffer, and then returns the
+            /// subslice of the buffer that contains the encoded character.
             ///
             /// # Panics
             ///
-            /// Panics if the buffer is not large enough. A buffer of length
-            /// [`Char::MAX_LEN_UTF8`] is large enough to encode any [`Char`].
+            /// Panics if the buffer is not large enough. A buffer of length [`Char::MAX_LEN_UTF8`]
+            /// is large enough to encode any [`Char`].
             ///
             /// # Examples
             ///
@@ -349,8 +342,7 @@ impl TryFrom<u8> for Char {
 
     fn try_from(value: u8) -> Result<Self, Self::Error> {
         if value <= Self::MAX as u8 {
-            // SAFETY: `Char` has repr(u8) and we've guaranteed that `value` is
-            // in range.
+            // SAFETY: `Char` has repr(u8) and we've guaranteed that `value` is in range.
             Ok(unsafe { transmute(value) })
         } else {
             Err(TryFromCharError(()))

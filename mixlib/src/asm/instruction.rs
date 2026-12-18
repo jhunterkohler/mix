@@ -8,37 +8,34 @@ use crate::asm::OpCode;
 use crate::dev::DeviceUnit;
 use crate::num::{Byte, FieldSpec, Short, Sign, Word};
 
-/// Error returned by [`Op::from_str`] when a string is not the mnemonic of a
-/// MIX operation.
+/// Error returned by [`Op::from_str`] when a string is not the mnemonic of a MIX operation.
 ///
-/// The mnemonics of pseudo-operations, like `EQU`, are not MIX operations and
-/// also give this error.
+/// The mnemonics of pseudo-operations, like `EQU`, are not MIX operations and also give this error.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Error)]
 #[error("invalid operation")]
 pub struct InvalidOpError(());
 
-/// Error returned by [`InstructionIndex::try_from`] when a byte is not a valid
-/// index specification (i.e., greater than 6).
+/// Error returned by [`InstructionIndex::try_from`] when a byte is not a valid index specification
+/// (i.e., greater than 6).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Error)]
 #[error("invalid instruction index")]
 pub struct InvalidInstructionIndexError(());
 
-/// Enum storing the type of an error that can arise when decoding an
-/// [`Instruction`] from a [`Word`].
+/// Enum storing the type of an error that can arise when decoding an [`Instruction`] from a
+/// [`Word`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Error)]
 pub enum InvalidInstructionErrorKind {
-    /// The index byte (3:3) of the word was greater than 6. This takes
-    /// precedence over [`InvalidField`](Self::InvalidField) if both apply.
+    /// The index byte (3:3) of the word was greater than 6. This takes precedence over
+    /// [`InvalidField`](Self::InvalidField) if both apply.
     #[error("invalid instruction: invalid index")]
     InvalidIndex,
-    /// The field byte (4:4) of the word was invalid for the operation code
-    /// in byte (5:5).
+    /// The field byte (4:4) of the word was invalid for the operation code in byte (5:5).
     #[error("invalid instruction: invalid field")]
     InvalidField,
 }
 
-/// Error returned by [`Instruction::try_from`] when a [`Word`] does not
-/// represent a valid instruction.
+/// Error returned by [`Instruction::try_from`] when a [`Word`] does not represent a valid
+/// instruction.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Error)]
 #[error("{kind}")]
 pub struct InvalidInstructionError {
@@ -70,8 +67,8 @@ impl TryFrom<Byte> for InstructionIndex {
 
     fn try_from(value: Byte) -> Result<Self, Self::Error> {
         if value.to_u8() <= 6 {
-            // SAFETY: `InstructionIndex` is `repr(u8)` with contiguous discriminants 0..=6,
-            // `Byte` is `repr(transparent)` over `u8`, and `value <= 6` was just checked.
+            // SAFETY: `InstructionIndex` is `repr(u8)` with contiguous discriminants 0..=6, `Byte`
+            // is `repr(transparent)` over `u8`, and `value <= 6` was just checked.
             Ok(unsafe { mem::transmute(value) })
         } else {
             Err(InvalidInstructionIndexError(()))
@@ -101,9 +98,9 @@ struct InstructionData {
 
 impl InstructionData {
     fn to_inst(self) -> Instruction {
-        // SAFETY: `Instruction` is `repr(C, u8)` and `InstructionData` is `repr(C)` with
-        // the same field layout as every `Instruction` variant. Its `op` field is
-        // a valid `Op`, so the tag is always a valid discriminant.
+        // SAFETY: `Instruction` is `repr(C, u8)` and `InstructionData` is `repr(C)` with the same
+        // field layout as every `Instruction` variant. Its `op` field is a valid `Op`, so the tag
+        // is always a valid discriminant.
         unsafe { mem::transmute(self) }
     }
 }
@@ -134,8 +131,8 @@ impl Instruction {
     }
 
     fn to_data(self) -> InstructionData {
-        // SAFETY: `Instruction` is `repr(C, u8)`, so it has the same layout as the
-        // `repr(C)` `InstructionData`: a tag followed by `address`, `index`, `field`.
+        // SAFETY: `Instruction` is `repr(C, u8)`, so it has the same layout as the `repr(C)`
+        // `InstructionData`: a tag followed by `address`, `index`, `field`.
         unsafe { mem::transmute(self) }
     }
 }

@@ -77,13 +77,11 @@ const SHORT_MIN: i128 = -SHORT_MAX;
 const WORD_MAX: i128 = (1 << 30) - 1;
 const WORD_MIN: i128 = -WORD_MAX;
 
-/// Parse a ranged, unsuffixed, integer. The max is used for bounding (since
-/// signs are not supported), but both min and max are used for error
-/// reporting.
+/// Parse a ranged, unsuffixed, integer. The max is used for bounding (since signs are not
+/// supported), but both min and max are used for error reporting.
 fn parse_ranged_int(input: ParseStream, name: &str, min: i128, max: i128) -> Result<LitInt> {
     let NoSuffixInt { lit } = input.parse()?;
-    // This value can't actually be negative as signs aren't included in the
-    // `LitInt` syntax.
+    // This value can't actually be negative as signs aren't included in the `LitInt` syntax.
     let val: i128 = lit.base10_parse()?;
 
     if (min..=max).contains(&val) {
