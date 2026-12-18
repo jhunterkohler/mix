@@ -10,6 +10,7 @@ pub mod bin;
 pub mod char;
 pub mod dev;
 pub mod emu;
+pub mod explain;
 pub mod fmt;
 pub mod mem;
 pub mod num;
