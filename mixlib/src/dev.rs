@@ -236,7 +236,7 @@ pub unsafe trait Device {
 
     unsafe fn buf(&self) -> &[Word];
 
-    unsafe fn buf_mut(&self) -> &mut [Word];
+    unsafe fn buf_mut(&mut self) -> &mut [Word];
 
     unsafe fn input(&mut self, block: Word);
 

@@ -418,7 +418,7 @@ impl Short {
     pub const fn from_sign_bytes(sign: Sign, bytes: [Byte; 2]) -> Self {
         let sign_bit = (sign as u16) << Self::BITS;
         let value_bits = (bytes[0].0 as u16) << 1 * Byte::BITS
-            | (bytes[1].0 as u16) << 0 * Byte::BITS;
+            | (bytes[1].0 as u16);
 
         Self(sign_bit | value_bits)
     }
@@ -491,7 +491,7 @@ impl Short {
     pub const fn bytes(self) -> [Byte; 2] {
         [
             Byte((self.0 >> 1 * Byte::BITS) as u8 & Byte::VALUE_MASK),
-            Byte((self.0 >> 0 * Byte::BITS) as u8 & Byte::VALUE_MASK),
+            Byte((self.0 >> 0) as u8 & Byte::VALUE_MASK),
         ]
     }
 
@@ -994,7 +994,7 @@ impl Word {
             | (bytes[1].0 as u32) << 3 * Byte::BITS
             | (bytes[2].0 as u32) << 2 * Byte::BITS
             | (bytes[3].0 as u32) << 1 * Byte::BITS
-            | (bytes[4].0 as u32) << 0 * Byte::BITS;
+            | (bytes[4].0 as u32);
 
         Self(signbit | value)
     }
@@ -1076,7 +1076,7 @@ impl Word {
             Byte((self.0 >> 3 * Byte::BITS) as u8 & Byte::VALUE_MASK),
             Byte((self.0 >> 2 * Byte::BITS) as u8 & Byte::VALUE_MASK),
             Byte((self.0 >> 1 * Byte::BITS) as u8 & Byte::VALUE_MASK),
-            Byte((self.0 >> 0 * Byte::BITS) as u8 & Byte::VALUE_MASK),
+            Byte((self.0 >> 0) as u8 & Byte::VALUE_MASK),
         ]
     }
 
