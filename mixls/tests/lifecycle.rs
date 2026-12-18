@@ -146,7 +146,11 @@ async fn server_shuts_down_cleanly() {
 
 #[tokio::test]
 async fn document_symbols_include_each_symbols_value() {
-    let mut client = TestClient::markdown().await;
+    let mut client = TestClient::initialized(
+        json!({ "textDocument": { "documentSymbol": { "hierarchicalDocumentSymbolSupport": true } } }),
+        Value::Null,
+    )
+    .await;
     client.open(URI, 1, "X EQU 7\n END 0\n").await;
 
     let symbols = client.at("textDocument/documentSymbol", URI, 0, 0).await;

@@ -29,6 +29,15 @@ impl DocumentOffsets {
     /// the line, as the protocol specifies. A line past the end of the text has no offset.
     pub fn position_to_offset(&self, pos: lsp::Position) -> Option<usize> {
         let line_end = *self.content_ends.get(usize::try_from(pos.line).ok()?)?;
+
+        // A column beyond the line's byte length is beyond its UTF-16 length too. Checking first
+        // also keeps huge columns from overflowing in the conversion below.
+        let line_start = self.index.line(pos.line).map_or(0, |range| usize::from(range.start()));
+
+        if usize::try_from(pos.character).map_or(true, |col| col > line_end - line_start) {
+            return Some(line_end);
+        }
+
         let offset = self
             .index
             .to_utf8(WideEncoding::Utf16, WideLineCol { col: pos.character, line: pos.line })
@@ -85,6 +94,14 @@ impl DocumentOffsets {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn huge_columns_clamp_to_the_end_of_the_line() {
+        let offsets = DocumentOffsets::new("ab\ncd");
+
+        assert_eq!(offsets.position_to_offset(lsp::Position::new(0, u32::MAX)), Some(2));
+        assert_eq!(offsets.position_to_offset(lsp::Position::new(1, u32::MAX)), Some(5));
+    }
 
     #[test]
     fn spans_past_the_end_clamp_instead_of_failing() {

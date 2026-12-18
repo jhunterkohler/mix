@@ -14,15 +14,10 @@ use crate::document::parse::DocumentParse;
 
 #[derive(Clone, Debug)]
 pub struct SymbolDef {
-    range: lsp::Range,
     selection_range: lsp::Range,
 }
 
 impl SymbolDef {
-    pub fn range(&self) -> lsp::Range {
-        self.range
-    }
-
     pub fn selection_range(&self) -> lsp::Range {
         self.selection_range
     }
@@ -44,7 +39,14 @@ impl SymbolRef {
     }
 
     pub fn highlight(&self) -> lsp::DocumentHighlight {
-        lsp::DocumentHighlight { range: self.range, kind: None }
+        lsp::DocumentHighlight {
+            range: self.range,
+            kind: Some(if self.is_definition {
+                lsp::DocumentHighlightKind::WRITE
+            } else {
+                lsp::DocumentHighlightKind::READ
+            }),
+        }
     }
 }
 
@@ -106,6 +108,10 @@ impl SymbolDb {
         self.entries.iter()
     }
 
+    pub fn symbol_entry_named(&self, symbol: Symbol) -> Option<&SymbolDbEntry> {
+        self.entries.iter().find(|entry| entry.symbol == symbol)
+    }
+
     pub fn symbol_entry_at(&self, offset: usize) -> Option<&SymbolDbEntry> {
         let index_entry = self.index.get(&offset)?;
         let symbol_entry = &self.entries[index_entry.entry_pos];
@@ -136,15 +142,14 @@ impl SymbolDb {
 
         for def in factory_entry.definitions {
             let reference_pos = references.len();
-            let range = offsets.range_of(def.span);
             let selection_range = offsets.range_of(def.selection_span);
             let index_entry = IndexEntry { entry_pos, reference_pos };
 
-            definitions.push(SymbolDef { range, selection_range });
+            definitions.push(SymbolDef { selection_range });
 
             references.push(SymbolRef { range: selection_range, is_definition: true });
 
-            self.index.insert(def.span.start..=def.span.end, index_entry);
+            self.index.insert(def.selection_span.start..=def.selection_span.end, index_entry);
         }
 
         for span in factory_entry.references {
@@ -169,7 +174,6 @@ impl SymbolDb {
 
 #[derive(Clone, Debug)]
 struct FactorySymbolDef {
-    span: Span,
     selection_span: Span,
 }
 
@@ -264,7 +268,7 @@ impl<'a> Factory<'a> {
     }
 
     fn on_line(&mut self, line: &ast::Line) {
-        line.loc().inspect(|loc| self.on_loc(line, loc));
+        line.loc().inspect(|loc| self.on_loc(loc));
 
         match line.op_address().kind() {
             ast::OpAddressKind::Mix(mix) => self.on_mix(mix),
@@ -276,9 +280,9 @@ impl<'a> Factory<'a> {
         }
     }
 
-    fn on_loc(&mut self, line: &ast::Line, loc: &ast::Loc) {
+    fn on_loc(&mut self, loc: &ast::Loc) {
         let symbol = loc.symbol();
-        let make_definition = || FactorySymbolDef { span: line.span(), selection_span: loc.span() };
+        let make_definition = || FactorySymbolDef { selection_span: loc.span() };
 
         let mut make_entry = || FactorySymbolEntry {
             name: name_symbol(self.offsets, loc.span(), symbol),

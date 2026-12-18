@@ -118,6 +118,8 @@ impl LanguageServer for Backend {
                     prepare_provider: Some(true),
                     work_done_progress_options: lsp::WorkDoneProgressOptions::default(),
                 })),
+                folding_range_provider: Some(lsp::FoldingRangeProviderCapability::Simple(true)),
+                selection_range_provider: Some(lsp::SelectionRangeProviderCapability::Simple(true)),
                 hover_provider: Some(lsp::HoverProviderCapability::Simple(true)),
                 completion_provider: Some(lsp::CompletionOptions { ..Default::default() }),
                 ..Default::default()
@@ -289,8 +291,8 @@ impl LanguageServer for Backend {
         let lsp::TextDocumentIdentifier { uri } = params.text_document;
 
         if let Some(document) = self.documents.get(&uri) {
-            let symbols = document.get_symbols().await;
-            Ok(Some(symbols.into()))
+            let hierarchical = self.features().hierarchical_symbols;
+            Ok(Some(document.get_symbols(hierarchical).await))
         } else {
             self.log(LogEvent::DocumentSymbolUnopened { uri }).await;
             Ok(None)
@@ -352,11 +354,9 @@ impl LanguageServer for Backend {
 
         if let Some(document) = self.documents.get(&uri) {
             let edits = document
-                .get_references(position, true)
+                .get_rename(position, &new_name)
                 .await
-                .into_iter()
-                .map(|range| lsp::TextEdit { range, new_text: new_name.clone() })
-                .collect();
+                .map_err(|err| tower_lsp_server::jsonrpc::Error::invalid_params(err.to_string()))?;
 
             let mut changes = HashMap::with_capacity(1);
             changes.insert(uri, edits);
@@ -367,6 +367,34 @@ impl LanguageServer for Backend {
             Ok(Some(workspace_edit))
         } else {
             self.log(LogEvent::RenameUnopened { uri }).await;
+            Ok(None)
+        }
+    }
+
+    async fn folding_range(
+        &self,
+        params: lsp::FoldingRangeParams,
+    ) -> Result<Option<Vec<lsp::FoldingRange>>> {
+        let lsp::TextDocumentIdentifier { uri } = params.text_document;
+
+        if let Some(document) = self.documents.get(&uri) {
+            Ok(Some(document.get_folding_ranges().await))
+        } else {
+            self.log(LogEvent::FoldingRangeUnopened { uri }).await;
+            Ok(None)
+        }
+    }
+
+    async fn selection_range(
+        &self,
+        params: lsp::SelectionRangeParams,
+    ) -> Result<Option<Vec<lsp::SelectionRange>>> {
+        let lsp::TextDocumentIdentifier { uri } = params.text_document;
+
+        if let Some(document) = self.documents.get(&uri) {
+            Ok(Some(document.get_selection_ranges(&params.positions).await))
+        } else {
+            self.log(LogEvent::SelectionRangeUnopened { uri }).await;
             Ok(None)
         }
     }

@@ -1,3 +1,7 @@
+use std::str::FromStr;
+
+use mixlib::symbol::{Symbol, SymbolName, SymbolNameTryFromErrorKind};
+use thiserror::Error;
 use tokio::sync::OnceCell;
 use tower_lsp_server::ls_types as lsp;
 
@@ -8,6 +12,7 @@ mod formatting;
 mod hovers;
 mod offsets;
 mod parse;
+mod structure;
 mod symbols;
 
 use assemble::DocumentAssemble;
@@ -17,6 +22,31 @@ use hovers::DocumentHovers;
 use offsets::DocumentOffsets;
 use parse::DocumentParse;
 use symbols::SymbolDb;
+
+/// Why a rename could not be done.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum RenameError {
+    #[error("there is no symbol to rename here")]
+    NoSymbol,
+    #[error("local symbols (`nH`, `nF`, `nB`) cannot be renamed")]
+    LocalSymbol,
+    #[error("`{0}` is already used by another symbol")]
+    NameInUse(String),
+    #[error("{}", describe_invalid_name(.0))]
+    InvalidName(SymbolNameTryFromErrorKind),
+}
+
+fn describe_invalid_name(kind: &SymbolNameTryFromErrorKind) -> &'static str {
+    match kind {
+        SymbolNameTryFromErrorKind::Empty => "a symbol name cannot be empty",
+        SymbolNameTryFromErrorKind::TooLong => "a symbol name has at most 10 characters",
+        SymbolNameTryFromErrorKind::NoAlpha => "a symbol name needs at least one letter",
+        SymbolNameTryFromErrorKind::BadChar => "a symbol name may only contain A-Z and 0-9",
+        SymbolNameTryFromErrorKind::LocalSymbol => {
+            "`nH`, `nF` and `nB` (for a digit `n`) are local symbol forms"
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Document {
@@ -139,31 +169,79 @@ impl Document {
         entry.references().map(symbols::SymbolRef::highlight).collect()
     }
 
+    /// The range that would be renamed at `pos`, if there is a symbol there that can be renamed.
     pub async fn get_prepare_rename(&self, pos: lsp::Position) -> Option<lsp::Range> {
         let offset = self.offsets.position_to_offset(pos)?;
-        let entry = self.get_or_init_symbol_db().await.reference_at(offset)?;
+        let db = self.get_or_init_symbol_db().await;
+        let reference = db.reference_at(offset)?;
 
-        Some(entry.range())
+        // Local symbols are matched by position, not name, so renaming one makes no sense.
+        matches!(db.symbol_entry_at(offset)?.symbol(), Symbol::NonLocal(_))
+            .then(|| reference.range())
     }
 
-    pub async fn get_symbols(&self) -> Vec<lsp::DocumentSymbol> {
-        self.get_or_init_symbol_db()
-            .await
-            .symbol_entries()
-            .flat_map(|entry| {
-                entry.definitions().map(|def| lsp::DocumentSymbol {
-                    name: entry.name().into(),
-                    detail: entry.value().map(|value| format!("= {value}")),
-                    kind: lsp::SymbolKind::CONSTANT,
-                    tags: None,
-                    #[expect(deprecated)]
-                    deprecated: None,
-                    range: def.range(),
-                    selection_range: def.selection_range(),
-                    children: None,
-                })
-            })
-            .collect()
+    /// The edits renaming the symbol at `pos` to `new_name`.
+    pub async fn get_rename(
+        &self,
+        pos: lsp::Position,
+        new_name: &str,
+    ) -> Result<Vec<lsp::TextEdit>, RenameError> {
+        let offset = self.offsets.position_to_offset(pos).ok_or(RenameError::NoSymbol)?;
+        let db = self.get_or_init_symbol_db().await;
+        let entry = db.symbol_entry_at(offset).ok_or(RenameError::NoSymbol)?;
+
+        if matches!(entry.symbol(), Symbol::Local(_)) {
+            return Err(RenameError::LocalSymbol);
+        }
+
+        let name = SymbolName::from_str(new_name)
+            .map_err(|err| RenameError::InvalidName(err.kind().clone()))?;
+        let new_symbol = Symbol::NonLocal(name);
+
+        if new_symbol != entry.symbol() && db.symbol_entry_named(new_symbol).is_some() {
+            return Err(RenameError::NameInUse(new_name.to_string()));
+        }
+
+        Ok(entry
+            .references()
+            .map(|sref| lsp::TextEdit { range: sref.range(), new_text: new_name.to_string() })
+            .collect())
+    }
+
+    /// The outline of the document, as a tree if the client supports it and a flat list otherwise.
+    pub async fn get_symbols(&self, hierarchical: bool) -> lsp::DocumentSymbolResponse {
+        let outline = structure::outline(
+            &self.text,
+            &self.offsets,
+            self.get_or_init_parse().await.ast(),
+            self.get_or_init_symbol_db().await,
+        );
+
+        if hierarchical {
+            outline.into()
+        } else {
+            let mut flat = Vec::new();
+
+            structure::flatten_outline(&self.uri, outline, None, &mut flat);
+            flat.into()
+        }
+    }
+
+    pub async fn get_folding_ranges(&self) -> Vec<lsp::FoldingRange> {
+        structure::folding_ranges(&self.text, &self.offsets, self.get_or_init_parse().await.ast())
+    }
+
+    pub async fn get_selection_ranges(
+        &self,
+        positions: &[lsp::Position],
+    ) -> Vec<lsp::SelectionRange> {
+        structure::selection_ranges(
+            &self.text,
+            &self.offsets,
+            self.get_or_init_parse().await.ast(),
+            self.get_or_init_symbol_db().await,
+            positions,
+        )
     }
 
     pub async fn get_formatting(&self) -> Vec<lsp::TextEdit> {

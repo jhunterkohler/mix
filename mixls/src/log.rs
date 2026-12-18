@@ -17,6 +17,8 @@ pub enum LogEvent {
     DidCloseUnopened { uri: lsp::Uri },
     PrepareRenameUnopened { uri: lsp::Uri },
     RenameUnopened { uri: lsp::Uri },
+    FoldingRangeUnopened { uri: lsp::Uri },
+    SelectionRangeUnopened { uri: lsp::Uri },
     HoverUnopened { uri: lsp::Uri },
     CompletionUnopened { uri: lsp::Uri },
     ConfigurationRequestFailed { error: tower_lsp_server::jsonrpc::Error },
@@ -97,6 +99,14 @@ impl fmt::Display for LogEvent {
             )),
             RenameUnopened { uri } => f.write_fmt(format_args!(
                 "textDocument/rename received on {} but it is not open.",
+                uri.as_str()
+            )),
+            FoldingRangeUnopened { uri } => f.write_fmt(format_args!(
+                "textDocument/foldingRange received on {} but it is not open.",
+                uri.as_str()
+            )),
+            SelectionRangeUnopened { uri } => f.write_fmt(format_args!(
+                "textDocument/selectionRange received on {} but it is not open.",
                 uri.as_str()
             )),
             HoverUnopened { uri } => f.write_fmt(format_args!(
