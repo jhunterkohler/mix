@@ -3,7 +3,6 @@ use clap::Parser;
 use human_panic::setup_panic;
 use mixlib::asm::{Program, assemble};
 use mixlib::ast::Ast;
-use mixlib::bin::Encode;
 
 use std::fs;
 use std::str::FromStr;
@@ -17,36 +16,38 @@ mod config;
 mod error_reporter;
 mod summary;
 
-fn could_not_finish() -> anyhow::Error {
-    anyhow::anyhow!("Could not finish assembly due to above errors.")
+fn could_not_finish(count: usize) -> anyhow::Error {
+    let noun = if count == 1 { "error" } else { "errors" };
+
+    anyhow::anyhow!("Could not finish assembly due to {count} {noun} above.")
 }
 
 fn do_parse(config: &Config) -> anyhow::Result<Ast> {
     Ast::from_str(&config.source).map_err(|errors| {
         let reporter = config.make_error_reporter();
 
-        for err in errors {
-            reporter.report_parse_error(&err);
+        for err in &errors {
+            reporter.report_parse_error(err);
         }
 
-        could_not_finish()
+        could_not_finish(errors.len())
     })
 }
 
 fn do_assemble(config: &Config, ast: &Ast) -> anyhow::Result<Program> {
-    assemble(ast, &config.source, Some(config.source_path_abs.clone()), true)
+    assemble(ast, &config.source, Some(config.source_path_abs.clone()))
         .map_err(|errors| {
             let reporter = config.make_error_reporter();
 
-            for err in errors {
-                reporter.report_assembly_error(&err);
+            for err in &errors {
+                reporter.report_assembly_error(err);
             }
 
-            could_not_finish()
+            could_not_finish(errors.len())
         })
 }
 
-fn do_output(config: &Config, program: &Program) -> anyhow::Result<()> {
+fn do_output(config: &Config, program: &mut Program) -> anyhow::Result<()> {
     let mut buf = Vec::new();
     program.encode(&mut buf).unwrap();
 
@@ -67,21 +68,10 @@ fn main() -> anyhow::Result<()> {
     let mut program = do_assemble(&config, &ast)?;
 
     if config.summary {
-        println!(
-            "{}",
-            Summary::new(
-                &config.source,
-                &program,
-                program.debug_info().unwrap()
-            )
-        );
+        println!("{}", Summary::new(&program));
     }
 
-    if !config.emit_debug_info {
-        program.take_debug_info();
-    }
-
-    do_output(&config, &program)?;
+    do_output(&config, &mut program)?;
 
     Ok(())
 }

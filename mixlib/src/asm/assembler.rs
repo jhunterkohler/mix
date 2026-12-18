@@ -103,6 +103,8 @@ pub enum AssemblyErrorKind {
     MultipleDataAtAddress {
         /// The memory address attempted to be assembled to.
         address: MemoryAddress,
+        /// The span of the line that first wrote to `address`.
+        first_write: Span,
     },
     /// An invalid location counter value was given after `ORIG`.
     #[error("invalid location {value}")]
@@ -339,9 +341,11 @@ impl<'a> Assembler<'a> {
         &mut self,
         line: &Line,
         address: MemoryAddress,
+        first_write: Span,
     ) {
         let span = line.span();
-        let kind = AssemblyErrorKind::MultipleDataAtAddress { address };
+        let kind =
+            AssemblyErrorKind::MultipleDataAtAddress { address, first_write };
 
         self.errors.push(AssemblyError { span, kind });
     }
@@ -954,8 +958,9 @@ impl<'a> Assembler<'a> {
 
         match self.source_map.entry(address) {
             Entry::Vacant(vacant) => vacant.insert(line.span()),
-            Entry::Occupied(_) => {
-                self.err_multiple_data_at_address(line, address);
+            Entry::Occupied(occupied) => {
+                let first_write = *occupied.get();
+                self.err_multiple_data_at_address(line, address, first_write);
                 return Err(());
             }
         };
@@ -1220,7 +1225,25 @@ mod tests {
             Err(vec![AssemblyError {
                 span: Span::from(27..33),
                 kind: AssemblyErrorKind::MultipleDataAtAddress {
-                    address: MemoryAddress::try_from(500).unwrap()
+                    address: MemoryAddress::try_from(500).unwrap(),
+                    first_write: Span::from(10..16),
+                }
+            }])
+        );
+    }
+
+    #[test]
+    fn assemble_err_multiple_data_at_address_reports_first_write() {
+        let src = " ORIG 7\nX CON 1\n ORIG 7\n CON 2\n END 0";
+        let ast = Ast::from_str(src).unwrap();
+
+        assert_eq!(
+            assemble(&ast, src, None),
+            Err(vec![AssemblyError {
+                span: Span::from(24..30),
+                kind: AssemblyErrorKind::MultipleDataAtAddress {
+                    address: MemoryAddress::try_from(7).unwrap(),
+                    first_write: Span::from(8..15),
                 }
             }])
         );
@@ -2218,6 +2241,7 @@ mod tests {
             (
                 MultipleDataAtAddress {
                     address: MemoryAddress::try_from(500).unwrap(),
+                    first_write: Span::new(10, 16),
                 },
                 "assembler tried to write multiple times to memory at 500",
             ),

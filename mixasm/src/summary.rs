@@ -1,39 +1,11 @@
-use mixlib::asm::{Program, ProgramDebugInfo};
+use mixlib::asm::Program;
 use mixlib::char::Char;
-use mixlib::num::{MemoryAddress, Word};
-use mixlib::source::BytePos;
+use mixlib::mem::MemoryAddress;
+use mixlib::num::Word;
 use mixlib::symbol::{Symbol, SymbolName};
 
 use std::collections::HashMap;
 use std::fmt;
-
-struct LineInfo {
-    newlines: Vec<usize>,
-}
-
-impl LineInfo {
-    fn new(src: &str) -> Self {
-        assert!(BytePos::try_from(src.len()).is_ok());
-
-        let mut newlines = Vec::new();
-
-        for (index, c) in src.bytes().enumerate() {
-            if c == b'\n' {
-                newlines.push(index);
-            }
-        }
-
-        Self { newlines }
-    }
-
-    /// 1-indexed line
-    fn line_of(&self, pos: usize) -> usize {
-        match self.newlines.binary_search(&pos) {
-            Ok(index) => index + 1,
-            Err(index) => index + 1,
-        }
-    }
-}
 
 struct MemoryEntry {
     address: MemoryAddress,
@@ -54,22 +26,26 @@ pub struct Summary {
 }
 
 impl Summary {
-    pub fn new(
-        src: &str,
-        program: &Program,
-        program_debug_info: &ProgramDebugInfo,
-    ) -> Self {
+    pub fn new(program: &Program) -> Self {
+        let program_debug_info = program.debug_info();
         let symbol_table =
             Vec::from_iter(program_debug_info.symbols().iter().filter_map(
                 |info| match info.symbol() {
                     Symbol::NonLocal(name) => {
                         Some(SymbolEntry { name, value: info.value() })
                     }
-                    _ => None,
+                    Symbol::Local(_) => None,
                 },
             ));
 
-        let line_info = LineInfo::new(src);
+        // `SourceMapEntry::line_no` is zero-indexed; we display one-indexed
+        // lines.
+        let line_map = HashMap::<MemoryAddress, usize>::from_iter(
+            program_debug_info
+                .source_map()
+                .iter()
+                .map(|entry| (entry.address(), entry.line_no() + 1)),
+        );
         let string_map = HashMap::<MemoryAddress, [Char; 5]>::from_iter(
             program_debug_info
                 .strings()
@@ -81,22 +57,14 @@ impl Summary {
         let mut max_line = 0;
 
         for section in program.sections() {
-            let min_address = section.address().to_u16();
+            let min_address = section.address().to_usize();
 
             for (offset, &word) in section.data().iter().enumerate() {
-                let address =
-                    MemoryAddress::try_from(min_address + offset as u16)
-                        .unwrap();
+                let address = MemoryAddress::try_from(min_address + offset)
+                    .expect("section data lies within memory");
 
                 let chars = string_map.get(&address).copied();
-                let line = line_info.line_of(
-                    program_debug_info
-                        .source_map()
-                        .get(&address)
-                        .unwrap()
-                        .start()
-                        .to_usize(),
-                );
+                let line = line_map.get(&address).copied().unwrap_or(0);
 
                 max_line = max_line.max(line);
                 memory_table.push(MemoryEntry { address, line, word, chars });
@@ -108,7 +76,7 @@ impl Summary {
 
         memory_table.sort_by_key(|entry| entry.address);
 
-        Self { line_col_width, memory_table, symbol_table }
+        Self { line_col_width, symbol_table, memory_table }
     }
 }
 
@@ -159,5 +127,78 @@ impl fmt::Display for Summary {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::str::FromStr;
+
+    use mixlib::asm::assemble;
+    use mixlib::ast::Ast;
+
+    use super::*;
+
+    fn summarize(src: &str) -> String {
+        let ast = Ast::from_str(src).unwrap();
+        let program = assemble(&ast, src, None).unwrap();
+
+        Summary::new(&program).to_string()
+    }
+
+    #[test]
+    fn summary_lists_symbols_and_memory() {
+        let out = summarize("X EQU 7\n ORIG 100\nSTART LDA X\n END START\n");
+
+        assert!(out.contains("** Symbol Table"), "{out}");
+        assert!(out.contains("X           := 7"), "{out}");
+        assert!(out.contains("START       := 100"), "{out}");
+        assert!(out.contains("** Memory"), "{out}");
+    }
+
+    #[test]
+    fn summary_uses_one_indexed_lines() {
+        let out = summarize("* comment\n ORIG 100\nSTART NOP\n END START\n");
+
+        // `NOP` is stored at address 100 and is on line 3.
+        let row = out
+            .lines()
+            .find(|l| l.contains("0100"))
+            .expect("row for address 100");
+
+        assert!(row.starts_with("0003"), "{row}");
+    }
+
+    #[test]
+    fn summary_marks_alf_strings() {
+        let out = summarize("START ALF \"HELLO\"\n END START\n");
+
+        assert!(out.contains("ALF \"HELLO\""), "{out}");
+    }
+
+    #[test]
+    fn summary_sorts_memory_by_address() {
+        let out = summarize(
+            " ORIG 200\nSTART CON 1\n ORIG 100\n CON 2\n END START\n",
+        );
+        let addresses: Vec<_> = out
+            .lines()
+            .filter(|l| l.contains("CON "))
+            .map(|l| l.split_whitespace().nth(1).unwrap().to_owned())
+            .collect();
+
+        assert_eq!(addresses, ["0100", "0200"]);
+    }
+
+    #[test]
+    fn summary_widens_line_column_for_long_sources() {
+        let mut src = String::from(" ORIG 0\nSTART NOP\n");
+        src.push_str(&"* filler\n".repeat(12000));
+        src.push_str(" CON 1\n END START\n");
+
+        let out = summarize(&src);
+        let row = out.lines().find(|l| l.contains("CON 1")).unwrap();
+
+        assert!(row.starts_with("12003"), "{row}");
     }
 }

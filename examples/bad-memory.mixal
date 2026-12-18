@@ -1,0 +1,8 @@
+* Assembly errors about where code and data are placed in memory.
+         ORIG 500
+FIRST    ADD  0
+         ORIG 500            Moves back over the instruction above.
+SECOND   ADD  0              Writes to address 500 a second time.
+         ORIG 4001           Past the last memory address (3999).
+         CON  0              Data cannot be stored here.
+         END  FIRST

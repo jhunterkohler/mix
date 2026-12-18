@@ -5,7 +5,7 @@ edition = "2024"
 readme = "Readme.md"
 license = "MIT"
 repository = "https://github.com/jhunterkohler/mix/tree/master/mixasm"
-description = "MIXAL formatting"
+description = "MIXAL assembler"
 keywords = ["assembly", "asm", "mix", "mixal"]
 categories = ["command-line-utilities", "development-tools"]
 homepage = "https://github.com/jhunterkohler/mix"
@@ -19,6 +19,8 @@ pathdiff = "0.2.3"
 mixlib = { version = ">=0.6,<1", path = "../mixlib" }
 
 [dev-dependencies]
+assert_cmd = "2.2.2"
+tempfile = "3.27.0"
 
 [lints]
 workspace = true

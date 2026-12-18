@@ -1,0 +1,15 @@
+* Parse errors. Every line below is rejected by the parser.
+TOOLONGSYMBOL EQU 1
+9999 EQU 1
+      LDA 1+AB$C
+      NOP 12345678901
+2F    EQU 1
+      ALF "TOO LONG"
+      ALF "ab"
+      ALF "UNCLOSED
+      LDA =1
+      LDA 1(2:3
+      FROB 1
+      LDA 1B
+      LDA 1+?
+      END 0

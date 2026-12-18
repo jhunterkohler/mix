@@ -19,7 +19,6 @@ pub struct Config {
     pub source_path_str: String,
     pub output_path: PathBuf,
     pub renderer: Renderer,
-    pub emit_debug_info: bool,
     pub summary: bool,
 }
 
@@ -35,7 +34,6 @@ impl Config {
             .output
             .clone()
             .unwrap_or_else(|| source_path_rel.with_extension("mix"));
-        let emit_debug_info = !cli.no_debug;
         let renderer = match cli.colors {
             ColorChoice::Auto => {
                 if stdout().is_terminal() {
@@ -53,13 +51,12 @@ impl Config {
             source_path_abs,
             source_path_str,
             output_path,
-            emit_debug_info,
             renderer,
             summary: cli.summary,
         })
     }
 
-    pub fn make_error_reporter(&self) -> ErrorReporter {
+    pub fn make_error_reporter(&self) -> ErrorReporter<'_> {
         ErrorReporter::new(&self.source, &self.source_path_str, &self.renderer)
     }
 }

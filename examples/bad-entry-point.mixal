@@ -1,0 +1,4 @@
+* Assembly error: the entry point given to `END` is not a memory address.
+START    ORIG 100
+         HLT
+         END  4001           Memory addresses are 0 through 3999.

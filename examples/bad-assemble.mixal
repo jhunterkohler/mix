@@ -1,0 +1,15 @@
+* Assembly errors. This file parses, but cannot be assembled.
+A        EQU  1
+         LDA  0+MISSING          Undefined symbol.
+         LDA  1,7                Index out of range.
+         LDA  1(7)               Invalid field for the operation.
+         LDA  1(5:2)             Field out of range.
+         LDA  99999              Address out of range.
+         LDA  9999999999         Number out of range.
+         ADD  1/0                Division by zero.
+         ADD  1000000000//3      Quotient overflow.
+         ORIG 5000               Location counter past the end of memory.
+         CON  1
+A        EQU  2                  Redefined symbol.
+         END  5000               Entry point out of range.
+         NOP  0                  Code after END.

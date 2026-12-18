@@ -1,7 +1,7 @@
-use clap::{ColorChoice, Parser, command};
+use clap::{ColorChoice, Parser};
 use std::path::PathBuf;
 
-/// Assemble MIX assembly code.
+/// Assemble MIX code.
 #[derive(Parser, Debug)]
 #[command(version, disable_help_subcommand(true))]
 pub struct Cli {
@@ -16,10 +16,6 @@ pub struct Cli {
     /// Print a summary of the assembled program.
     #[arg(long)]
     pub summary: bool,
-
-    /// Omit debug info.
-    #[arg(long)]
-    pub no_debug: bool,
 
     /// Output coloring.
     #[arg(long, default_value_t = ColorChoice::Auto)]

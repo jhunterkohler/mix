@@ -1,0 +1,7 @@
+* Assembly error: the program never says where to start.
+* There is no `END`, so there is no entry point.
+START    ORIG 100
+         LDA  VALUE
+         ADD  VALUE
+         STA  VALUE
+VALUE    CON  0

@@ -1,0 +1,6 @@
+* Assembly error: the location counter overflows.
+* The future reference to `L` is stored after the program at `END`. The label
+* on `END` is defined after that storage, which no longer fits.
+         ADD  L              A future reference.
+         ORIG 4095
+X        END  0              Defining `X` needs room for the reference.
