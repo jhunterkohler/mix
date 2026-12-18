@@ -6,27 +6,19 @@ use std::process;
 use clap::Parser;
 use mixlib::fmt::format_to_string;
 
+/// Format MIX assembly code.
 #[derive(Parser, Debug)]
-#[command(
-    version,
-    disable_help_subcommand(true),
-    about = "Format MIX assembly code."
-)]
+#[command(version, disable_help_subcommand(true))]
 struct Args {
-    #[arg(
-        help = "Files to format. If no files are specified, standard input is \
-                read."
-    )]
+    /// Files to format. If no files are specified, standard input is read.
     files: Vec<PathBuf>,
 
-    #[arg(long, short, help = "Write files in place.")]
+    /// Write files in place.
+    #[arg(long, short)]
     write: bool,
 
-    #[arg(
-        long,
-        short,
-        help = "List files that do not match formatting style."
-    )]
+    /// List files that do not match formatting style.
+    #[arg(long, short)]
     check: bool,
 }
 
