@@ -40,7 +40,7 @@
                             "string"
                         ],
                         "scope": "machine-overridable",
-                        "default": "null",
+                        "default": null,
                         "markdownDescription": "Path to mixls executable. (Defaults to bundled binary.)"
                     },
                     "language-mixal.server.env": {
@@ -60,6 +60,31 @@
                             "type": "string"
                         },
                         "markdownDescription": "Arguments to pass to mixls."
+                    }
+                }
+            },
+            {
+                "title": "Editor Features",
+                "properties": {
+                    "language-mixal.inlayHints.address": {
+                        "type": "boolean",
+                        "default": false,
+                        "markdownDescription": "Show the memory address each line assembles to."
+                    },
+                    "language-mixal.inlayHints.word": {
+                        "type": "boolean",
+                        "default": false,
+                        "markdownDescription": "Show the word each line assembles to."
+                    },
+                    "language-mixal.inlayHints.symbolValues": {
+                        "type": "boolean",
+                        "default": false,
+                        "markdownDescription": "Show the value of each symbol next to its definition and uses."
+                    },
+                    "language-mixal.codeLens.enable": {
+                        "type": "boolean",
+                        "default": false,
+                        "markdownDescription": "Show the number of references above each symbol definition."
                     }
                 }
             },

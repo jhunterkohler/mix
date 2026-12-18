@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Language server features: diagnostics as you type with related locations, hover details
+  (assembled word and address, symbol values and uses), signature help, completion by operand
+  position, go to definition, references, highlights, rename with validation, outline, folding,
+  selection ranges, range and on-type formatting, quick fixes, and semantic highlighting.
+- Optional inlay hints (`language-mixal.inlayHints.*`) and reference count code lenses
+  (`language-mixal.codeLens.enable`), both off by default.
+- Language features in unsaved (untitled) MIXAL documents.
+
+### Fixed
+
+- The language server path, arguments and environment settings are now used.
+
 ## [v1.1.0] - 2024-07-31
 
 ### Added
@@ -31,6 +47,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-[v1.1.0]:https://github.com/jhunterkohler/vscode-language-mixal/compare/v1.0.1...v1.1.0
+[v1.1.0]: https://github.com/jhunterkohler/vscode-language-mixal/compare/v1.0.1...v1.1.0
 [v1.0.1]: https://github.com/jhunterkohler/vscode-language-mixal/compare/v1.0.0...v1.0.1
 [v1.0.0]: https://github.com/jhunterkohler/vscode-language-mixal/releases/tag/v1.0.0
