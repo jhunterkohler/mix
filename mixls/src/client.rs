@@ -22,6 +22,8 @@ pub struct ClientFeatures {
     pub dynamic_configuration_changes: bool,
     /// Whether the client can be asked to request inlay hints again.
     pub inlay_hint_refresh: bool,
+    /// Whether the client can be asked to request code lenses again.
+    pub code_lens_refresh: bool,
 }
 
 impl ClientFeatures {
@@ -57,6 +59,10 @@ impl ClientFeatures {
                 .and_then(|ws| ws.inlay_hint.as_ref())
                 .and_then(|hint| hint.refresh_support)
                 .unwrap_or(false),
+            code_lens_refresh: workspace
+                .and_then(|ws| ws.code_lens.as_ref())
+                .and_then(|lens| lens.refresh_support)
+                .unwrap_or(false),
         }
     }
 }
@@ -91,7 +97,8 @@ mod tests {
             "workspace": {
                 "configuration": true,
                 "didChangeConfiguration": { "dynamicRegistration": true },
-                "inlayHint": { "refreshSupport": true }
+                "inlayHint": { "refreshSupport": true },
+                "codeLens": { "refreshSupport": true }
             }
         })));
 
@@ -105,6 +112,7 @@ mod tests {
                 pull_configuration: true,
                 dynamic_configuration_changes: true,
                 inlay_hint_refresh: true,
+                code_lens_refresh: true,
             }
         );
     }

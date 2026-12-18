@@ -17,6 +17,9 @@ pub enum LogEvent {
     DidCloseUnopened { uri: lsp::Uri },
     PrepareRenameUnopened { uri: lsp::Uri },
     RenameUnopened { uri: lsp::Uri },
+    SemanticTokensUnopened { uri: lsp::Uri },
+    CodeLensUnopened { uri: lsp::Uri },
+    CodeActionUnopened { uri: lsp::Uri },
     SignatureHelpUnopened { uri: lsp::Uri },
     InlayHintUnopened { uri: lsp::Uri },
     FoldingRangeUnopened { uri: lsp::Uri },
@@ -117,6 +120,18 @@ impl fmt::Display for LogEvent {
             )),
             InlayHintUnopened { uri } => f.write_fmt(format_args!(
                 "textDocument/inlayHint received on {} but it is not open.",
+                uri.as_str()
+            )),
+            CodeActionUnopened { uri } => f.write_fmt(format_args!(
+                "textDocument/codeAction received on {} but it is not open.",
+                uri.as_str()
+            )),
+            SemanticTokensUnopened { uri } => f.write_fmt(format_args!(
+                "textDocument/semanticTokens received on {} but it is not open.",
+                uri.as_str()
+            )),
+            CodeLensUnopened { uri } => f.write_fmt(format_args!(
+                "textDocument/codeLens received on {} but it is not open.",
                 uri.as_str()
             )),
             HoverUnopened { uri } => f.write_fmt(format_args!(

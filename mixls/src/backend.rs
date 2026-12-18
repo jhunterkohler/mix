@@ -74,6 +74,10 @@ impl Backend {
         if changed && self.features().inlay_hint_refresh {
             let _ = self.client.inlay_hint_refresh().await;
         }
+
+        if changed && self.features().code_lens_refresh {
+            let _ = self.client.code_lens_refresh().await;
+        }
     }
 
     /// Asks the client for the current configuration, if it supports being asked.
@@ -126,6 +130,28 @@ impl LanguageServer for Backend {
                 document_highlight_provider: Some(lsp::OneOf::Left(true)),
                 document_symbol_provider: Some(lsp::OneOf::Left(true)),
                 document_formatting_provider: Some(lsp::OneOf::Left(true)),
+                document_range_formatting_provider: Some(lsp::OneOf::Left(true)),
+                document_on_type_formatting_provider: Some(lsp::DocumentOnTypeFormattingOptions {
+                    first_trigger_character: "\n".into(),
+                    more_trigger_character: None,
+                }),
+                code_action_provider: Some(lsp::CodeActionProviderCapability::Options(
+                    lsp::CodeActionOptions {
+                        code_action_kinds: Some(vec![lsp::CodeActionKind::QUICKFIX]),
+                        ..Default::default()
+                    },
+                )),
+                semantic_tokens_provider: Some(
+                    lsp::SemanticTokensServerCapabilities::SemanticTokensOptions(
+                        lsp::SemanticTokensOptions {
+                            legend: crate::document::semantic_tokens_legend(),
+                            full: Some(lsp::SemanticTokensFullOptions::Bool(true)),
+                            range: None,
+                            work_done_progress_options: lsp::WorkDoneProgressOptions::default(),
+                        },
+                    ),
+                ),
+                code_lens_provider: Some(lsp::CodeLensOptions { resolve_provider: Some(false) }),
                 rename_provider: Some(lsp::OneOf::Right(lsp::RenameOptions {
                     prepare_provider: Some(true),
                     work_done_progress_options: lsp::WorkDoneProgressOptions::default(),
@@ -348,6 +374,83 @@ impl LanguageServer for Backend {
             Ok(Some(edits))
         } else {
             self.log(LogEvent::FormattingUnopened { uri }).await;
+            Ok(None)
+        }
+    }
+
+    async fn range_formatting(
+        &self,
+        params: lsp::DocumentRangeFormattingParams,
+    ) -> Result<Option<Vec<lsp::TextEdit>>> {
+        let lsp::TextDocumentIdentifier { uri } = params.text_document;
+
+        if let Some(document) = self.documents.get(&uri) {
+            Ok(Some(document.get_range_formatting(params.range).await))
+        } else {
+            self.log(LogEvent::FormattingUnopened { uri }).await;
+            Ok(None)
+        }
+    }
+
+    async fn on_type_formatting(
+        &self,
+        params: lsp::DocumentOnTypeFormattingParams,
+    ) -> Result<Option<Vec<lsp::TextEdit>>> {
+        let lsp::TextDocumentPositionParams { text_document, position } =
+            params.text_document_position;
+        let lsp::TextDocumentIdentifier { uri } = text_document;
+
+        if let Some(document) = self.documents.get(&uri) {
+            Ok(Some(document.get_on_type_formatting(position, &params.ch).await))
+        } else {
+            self.log(LogEvent::FormattingUnopened { uri }).await;
+            Ok(None)
+        }
+    }
+
+    async fn code_action(
+        &self,
+        params: lsp::CodeActionParams,
+    ) -> Result<Option<lsp::CodeActionResponse>> {
+        let lsp::TextDocumentIdentifier { uri } = params.text_document;
+
+        if let Some(document) = self.documents.get(&uri) {
+            let actions = document.get_code_actions(params.range).await;
+
+            Ok(Some(actions.into_iter().map(lsp::CodeActionOrCommand::CodeAction).collect()))
+        } else {
+            self.log(LogEvent::CodeActionUnopened { uri }).await;
+            Ok(None)
+        }
+    }
+
+    async fn semantic_tokens_full(
+        &self,
+        params: lsp::SemanticTokensParams,
+    ) -> Result<Option<lsp::SemanticTokensResult>> {
+        let lsp::TextDocumentIdentifier { uri } = params.text_document;
+
+        if let Some(document) = self.documents.get(&uri) {
+            let data = document.get_semantic_tokens().await;
+
+            Ok(Some(lsp::SemanticTokensResult::Tokens(lsp::SemanticTokens {
+                result_id: None,
+                data,
+            })))
+        } else {
+            self.log(LogEvent::SemanticTokensUnopened { uri }).await;
+            Ok(None)
+        }
+    }
+
+    async fn code_lens(&self, params: lsp::CodeLensParams) -> Result<Option<Vec<lsp::CodeLens>>> {
+        let lsp::TextDocumentIdentifier { uri } = params.text_document;
+        let enabled = self.settings().code_lens.enable;
+
+        if let Some(document) = self.documents.get(&uri) {
+            Ok(Some(if enabled { document.get_code_lenses().await } else { Vec::new() }))
+        } else {
+            self.log(LogEvent::CodeLensUnopened { uri }).await;
             Ok(None)
         }
     }

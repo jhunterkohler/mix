@@ -4,9 +4,12 @@ use mixlib::symbol::{Symbol, SymbolName, SymbolNameTryFromErrorKind};
 use thiserror::Error;
 use tokio::sync::OnceCell;
 
+pub use tokens::legend as semantic_tokens_legend;
+
 use crate::settings::InlayHintSettings;
 use tower_lsp_server::ls_types as lsp;
 
+mod actions;
 mod assemble;
 mod assembled;
 mod completion;
@@ -14,11 +17,13 @@ mod diagnostics;
 mod formatting;
 mod hovers;
 mod inlay;
+mod lens;
 mod offsets;
 mod parse;
 mod signature;
 mod structure;
 mod symbols;
+mod tokens;
 
 use assemble::DocumentAssemble;
 use diagnostics::DocumentDiagnostics;
@@ -251,6 +256,49 @@ impl Document {
 
     pub async fn get_formatting(&self) -> Vec<lsp::TextEdit> {
         self.get_or_init_formatting().await.edits().collect()
+    }
+
+    pub async fn get_semantic_tokens(&self) -> Vec<lsp::SemanticToken> {
+        tokens::semantic_tokens(&self.text, &self.offsets, self.get_or_init_parse().await.ast())
+    }
+
+    pub async fn get_code_lenses(&self) -> Vec<lsp::CodeLens> {
+        lens::code_lenses(&self.uri, self.get_or_init_symbol_db().await)
+    }
+
+    pub async fn get_code_actions(&self, range: lsp::Range) -> Vec<lsp::CodeAction> {
+        let assemble = self.get_or_init_assemble().await;
+
+        actions::ActionContext {
+            uri: &self.uri,
+            text: &self.text,
+            offsets: &self.offsets,
+            parse: self.get_or_init_parse().await,
+            assembly_errors: assemble.kind().err().unwrap_or_default(),
+            symbols: self.get_or_init_symbol_db().await,
+        }
+        .actions(range)
+    }
+
+    /// The formatting edits for the lines touched by `range`.
+    pub async fn get_range_formatting(&self, range: lsp::Range) -> Vec<lsp::TextEdit> {
+        // A range ending at the start of a line does not include that line.
+        let last_line = if range.end.character == 0 && range.end.line > range.start.line {
+            range.end.line - 1
+        } else {
+            range.end.line
+        };
+
+        self.get_or_init_formatting().await.edits_in_lines(range.start.line, last_line)
+    }
+
+    /// The edits after `ch` is typed at `pos`. Pressing enter formats the line just finished.
+    pub async fn get_on_type_formatting(&self, pos: lsp::Position, ch: &str) -> Vec<lsp::TextEdit> {
+        if ch != "\n" || pos.line == 0 {
+            return Vec::new();
+        }
+
+        self.get_or_init_formatting().await.edits_in_lines(pos.line - 1, pos.line - 1)
     }
 
     /// Gets the hover at `pos`. The contents are Markdown if `markdown` is set, which the client

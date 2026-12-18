@@ -16,6 +16,18 @@ impl DocumentFormatting {
 }
 
 impl DocumentFormatting {
+    /// The edits that lie within the whole lines from `first_line` to `last_line`.
+    pub fn edits_in_lines(&self, first_line: u32, last_line: u32) -> Vec<lsp::TextEdit> {
+        let start = lsp::Position::new(first_line, 0);
+        let end = lsp::Position::new(last_line, u32::MAX);
+
+        self.edits
+            .iter()
+            .filter(|edit| start <= edit.range.start && edit.range.end <= end)
+            .cloned()
+            .collect()
+    }
+
     pub fn new(text: &str, offsets: &DocumentOffsets) -> Self {
         let new_text = mixlib::fmt::format_to_string(text);
         let mut offset = 0;
