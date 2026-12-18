@@ -559,6 +559,8 @@ dependencies = [
  "line-index",
  "mixlib",
  "rangemap",
+ "serde",
+ "serde_json",
  "tokio",
  "tower-lsp-server",
 ]

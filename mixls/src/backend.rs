@@ -1,34 +1,68 @@
 use std::collections::HashMap;
+use std::sync::{OnceLock, RwLock};
 
-use dashmap::{DashMap, Entry};
+use dashmap::DashMap;
 use tower_lsp_server::jsonrpc::Result;
-use tower_lsp_server::ls_types::{
-    CompletionOptions, CompletionParams, CompletionResponse, DidChangeTextDocumentParams,
-    DidCloseTextDocumentParams, DidOpenTextDocumentParams, DidSaveTextDocumentParams,
-    DocumentFormattingParams, DocumentHighlight, DocumentHighlightParams, DocumentSymbolParams,
-    DocumentSymbolResponse, GotoDefinitionParams, GotoDefinitionResponse, Hover, HoverParams,
-    HoverProviderCapability, InitializeParams, InitializeResult, Location, OneOf,
-    PositionEncodingKind, PrepareRenameResponse, ReferenceContext, ReferenceParams, RenameOptions,
-    RenameParams, SaveOptions, ServerCapabilities, ServerInfo, TextDocumentIdentifier,
-    TextDocumentItem, TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind,
-    TextDocumentSyncOptions, TextDocumentSyncSaveOptions, TextEdit, Uri,
-    VersionedTextDocumentIdentifier, WorkspaceEdit,
-};
+use tower_lsp_server::ls_types as lsp;
 use tower_lsp_server::{Client, LanguageServer};
 
+use crate::client::ClientFeatures;
 use crate::constants::{MIXAL_LANGUAGE_ID, MIXLS_NAME, MIXLS_VERSION};
 use crate::document::Document;
 use crate::log::LogEvent;
+use crate::settings::{self, Settings};
 
 #[derive(Debug)]
 pub struct Backend {
     client: Client,
-    documents: DashMap<Uri, Document>,
+    documents: DashMap<lsp::Uri, Document>,
+    features: OnceLock<ClientFeatures>,
+    settings: RwLock<Settings>,
 }
 
 impl Backend {
     pub fn new(client: Client) -> Self {
-        Self { client, documents: DashMap::new() }
+        Self {
+            client,
+            documents: DashMap::new(),
+            features: OnceLock::new(),
+            settings: RwLock::new(Settings::default()),
+        }
+    }
+
+    /// What the connected client supports. Nothing is supported until `initialize` has run.
+    pub fn features(&self) -> ClientFeatures {
+        self.features.get().copied().unwrap_or_default()
+    }
+
+    /// The current user settings.
+    pub fn settings(&self) -> Settings {
+        self.settings.read().map_or_default(|settings| settings.clone())
+    }
+
+    fn set_settings(&self, new: Settings) {
+        if let Ok(mut settings) = self.settings.write() {
+            *settings = new;
+        }
+    }
+
+    /// Asks the client for the current configuration, if it supports being asked.
+    async fn pull_settings(&self) {
+        if !self.features().pull_configuration {
+            return;
+        }
+
+        let item =
+            lsp::ConfigurationItem { scope_uri: None, section: Some(settings::SECTION.into()) };
+
+        match self.client.configuration(vec![item]).await {
+            Ok(values) => {
+                if let Some(value) = values.first() {
+                    self.set_settings(Settings::from_value(value));
+                }
+            }
+            Err(error) => self.log(LogEvent::ConfigurationRequestFailed { error }).await,
+        }
     }
 
     async fn log(&self, event: LogEvent) {
@@ -37,34 +71,40 @@ impl Backend {
 }
 
 impl LanguageServer for Backend {
-    async fn initialize(&self, _params: InitializeParams) -> Result<InitializeResult> {
-        Ok(InitializeResult {
-            capabilities: ServerCapabilities {
-                position_encoding: Some(PositionEncodingKind::UTF16),
-                text_document_sync: Some(TextDocumentSyncCapability::Options(
-                    TextDocumentSyncOptions {
-                        change: Some(TextDocumentSyncKind::FULL),
+    async fn initialize(&self, params: lsp::InitializeParams) -> Result<lsp::InitializeResult> {
+        let _ = self.features.set(ClientFeatures::from_capabilities(&params.capabilities));
+
+        if let Some(options) = &params.initialization_options {
+            self.set_settings(Settings::from_value(options));
+        }
+
+        Ok(lsp::InitializeResult {
+            capabilities: lsp::ServerCapabilities {
+                position_encoding: Some(lsp::PositionEncodingKind::UTF16),
+                text_document_sync: Some(lsp::TextDocumentSyncCapability::Options(
+                    lsp::TextDocumentSyncOptions {
+                        change: Some(lsp::TextDocumentSyncKind::FULL),
                         open_close: Some(true),
-                        save: Some(TextDocumentSyncSaveOptions::SaveOptions(SaveOptions {
-                            include_text: Some(false),
-                        })),
+                        save: Some(lsp::TextDocumentSyncSaveOptions::SaveOptions(
+                            lsp::SaveOptions { include_text: Some(false) },
+                        )),
                         ..Default::default()
                     },
                 )),
-                definition_provider: Some(OneOf::Left(true)),
-                references_provider: Some(OneOf::Left(true)),
-                document_highlight_provider: Some(OneOf::Left(true)),
-                document_symbol_provider: Some(OneOf::Left(true)),
-                document_formatting_provider: Some(OneOf::Left(true)),
-                rename_provider: Some(OneOf::Right(RenameOptions {
+                definition_provider: Some(lsp::OneOf::Left(true)),
+                references_provider: Some(lsp::OneOf::Left(true)),
+                document_highlight_provider: Some(lsp::OneOf::Left(true)),
+                document_symbol_provider: Some(lsp::OneOf::Left(true)),
+                document_formatting_provider: Some(lsp::OneOf::Left(true)),
+                rename_provider: Some(lsp::OneOf::Right(lsp::RenameOptions {
                     prepare_provider: Some(true),
-                    work_done_progress_options: Default::default(),
+                    work_done_progress_options: lsp::WorkDoneProgressOptions::default(),
                 })),
-                hover_provider: Some(HoverProviderCapability::Simple(true)),
-                completion_provider: Some(CompletionOptions { ..Default::default() }),
+                hover_provider: Some(lsp::HoverProviderCapability::Simple(true)),
+                completion_provider: Some(lsp::CompletionOptions { ..Default::default() }),
                 ..Default::default()
             },
-            server_info: Some(ServerInfo {
+            server_info: Some(lsp::ServerInfo {
                 name: MIXLS_NAME.into(),
                 version: Some(MIXLS_VERSION.into()),
             }),
@@ -73,12 +113,39 @@ impl LanguageServer for Backend {
         })
     }
 
+    async fn initialized(&self, _: lsp::InitializedParams) {
+        if self.features().dynamic_configuration_changes {
+            let registration = lsp::Registration {
+                id: "mixls-configuration".into(),
+                method: "workspace/didChangeConfiguration".into(),
+                register_options: None,
+            };
+
+            if let Err(error) = self.client.register_capability(vec![registration]).await {
+                self.log(LogEvent::ConfigurationRequestFailed { error }).await;
+            }
+        }
+
+        self.pull_settings().await;
+    }
+
     async fn shutdown(&self) -> Result<()> {
         Ok(())
     }
 
-    async fn did_open(&self, params: DidOpenTextDocumentParams) {
-        let TextDocumentItem { uri, language_id, version, text } = params.text_document;
+    async fn did_change_configuration(&self, params: lsp::DidChangeConfigurationParams) {
+        let settings = &params.settings;
+
+        // Clients either push the settings or send an empty notification meaning "ask me".
+        if settings.is_null() || settings.as_object().is_some_and(serde_json::Map::is_empty) {
+            self.pull_settings().await;
+        } else {
+            self.set_settings(Settings::from_value(settings));
+        }
+    }
+
+    async fn did_open(&self, params: lsp::DidOpenTextDocumentParams) {
+        let lsp::TextDocumentItem { uri, language_id, version, text } = params.text_document;
 
         if language_id != MIXAL_LANGUAGE_ID {
             // Log warning, but ultimately ignore document.
@@ -86,26 +153,21 @@ impl LanguageServer for Backend {
             return self.log(msg).await;
         }
 
-        match self.documents.entry(uri) {
-            Entry::Occupied(occupied) => {
-                let old_version = occupied.get().version();
-                self.log(LogEvent::DidOpenDocumentRepeat {
-                    uri: occupied.into_key(),
-                    new_version: version,
-                    old_version,
-                })
+        // Opening an already open document replaces it. The guard must be released before logging
+        // since logging awaits.
+        let replaced = {
+            let document = Document::new(uri.clone(), version, text);
+            self.documents.insert(uri.clone(), document).map(|old| old.version())
+        };
+
+        if let Some(old_version) = replaced {
+            self.log(LogEvent::DidOpenDocumentRepeat { uri, new_version: version, old_version })
                 .await;
-                todo!()
-            }
-            Entry::Vacant(vacant) => {
-                let info = Document::new(vacant.key().clone(), version, text);
-                vacant.insert(info);
-            }
         }
     }
 
-    async fn did_change(&self, params: DidChangeTextDocumentParams) {
-        let VersionedTextDocumentIdentifier { uri, version } = params.text_document;
+    async fn did_change(&self, params: lsp::DidChangeTextDocumentParams) {
+        let lsp::VersionedTextDocumentIdentifier { uri, version } = params.text_document;
 
         // Mutable reference is exclusive. Likely guarantees server order consistency in general.
         if let Some(mut mut_docref) = self.documents.get_mut(&uri) {
@@ -123,8 +185,8 @@ impl LanguageServer for Backend {
         }
     }
 
-    async fn did_close(&self, params: DidCloseTextDocumentParams) {
-        let TextDocumentIdentifier { uri } = params.text_document;
+    async fn did_close(&self, params: lsp::DidCloseTextDocumentParams) {
+        let lsp::TextDocumentIdentifier { uri } = params.text_document;
 
         if let Some((_, document)) = self.documents.remove(&uri) {
             // Clear diagnostics.
@@ -135,8 +197,8 @@ impl LanguageServer for Backend {
         }
     }
 
-    async fn did_save(&self, params: DidSaveTextDocumentParams) {
-        let TextDocumentIdentifier { uri } = params.text_document;
+    async fn did_save(&self, params: lsp::DidSaveTextDocumentParams) {
+        let lsp::TextDocumentIdentifier { uri } = params.text_document;
 
         if let Some(document) = self.documents.get(&uri) {
             // Publish new diagnostics.
@@ -150,17 +212,18 @@ impl LanguageServer for Backend {
 
     async fn goto_definition(
         &self,
-        params: GotoDefinitionParams,
-    ) -> Result<Option<GotoDefinitionResponse>> {
-        let TextDocumentPositionParams { position, .. } = params.text_document_position_params;
-        let TextDocumentIdentifier { uri } = params.text_document_position_params.text_document;
+        params: lsp::GotoDefinitionParams,
+    ) -> Result<Option<lsp::GotoDefinitionResponse>> {
+        let lsp::TextDocumentPositionParams { position, .. } = params.text_document_position_params;
+        let lsp::TextDocumentIdentifier { uri } =
+            params.text_document_position_params.text_document;
 
         if let Some(document) = self.documents.get(&uri) {
             let definitions: Vec<_> = document
                 .get_definitions(position)
                 .await
                 .into_iter()
-                .map(|range| Location { uri: uri.clone(), range })
+                .map(|range| lsp::Location { uri: uri.clone(), range })
                 .collect();
 
             Ok(Some(definitions.into()))
@@ -170,17 +233,17 @@ impl LanguageServer for Backend {
         }
     }
 
-    async fn references(&self, params: ReferenceParams) -> Result<Option<Vec<Location>>> {
-        let TextDocumentPositionParams { position, .. } = params.text_document_position;
-        let TextDocumentIdentifier { uri } = params.text_document_position.text_document;
-        let ReferenceContext { include_declaration } = params.context;
+    async fn references(&self, params: lsp::ReferenceParams) -> Result<Option<Vec<lsp::Location>>> {
+        let lsp::TextDocumentPositionParams { position, .. } = params.text_document_position;
+        let lsp::TextDocumentIdentifier { uri } = params.text_document_position.text_document;
+        let lsp::ReferenceContext { include_declaration } = params.context;
 
         if let Some(document) = self.documents.get(&uri) {
             let references = document
                 .get_references(position, include_declaration)
                 .await
                 .into_iter()
-                .map(|range| Location { uri: uri.clone(), range })
+                .map(|range| lsp::Location { uri: uri.clone(), range })
                 .collect();
 
             Ok(Some(references))
@@ -192,9 +255,9 @@ impl LanguageServer for Backend {
 
     async fn document_symbol(
         &self,
-        params: DocumentSymbolParams,
-    ) -> Result<Option<DocumentSymbolResponse>> {
-        let TextDocumentIdentifier { uri } = params.text_document;
+        params: lsp::DocumentSymbolParams,
+    ) -> Result<Option<lsp::DocumentSymbolResponse>> {
+        let lsp::TextDocumentIdentifier { uri } = params.text_document;
 
         if let Some(document) = self.documents.get(&uri) {
             let symbols = document.get_symbols().await;
@@ -207,11 +270,11 @@ impl LanguageServer for Backend {
 
     async fn document_highlight(
         &self,
-        params: DocumentHighlightParams,
-    ) -> Result<Option<Vec<DocumentHighlight>>> {
-        let TextDocumentPositionParams { position, text_document } =
+        params: lsp::DocumentHighlightParams,
+    ) -> Result<Option<Vec<lsp::DocumentHighlight>>> {
+        let lsp::TextDocumentPositionParams { position, text_document } =
             params.text_document_position_params;
-        let TextDocumentIdentifier { uri } = text_document;
+        let lsp::TextDocumentIdentifier { uri } = text_document;
 
         if let Some(document) = self.documents.get(&uri) {
             let highlights = document.get_highlights(position).await;
@@ -222,8 +285,11 @@ impl LanguageServer for Backend {
         }
     }
 
-    async fn formatting(&self, params: DocumentFormattingParams) -> Result<Option<Vec<TextEdit>>> {
-        let TextDocumentIdentifier { uri } = params.text_document;
+    async fn formatting(
+        &self,
+        params: lsp::DocumentFormattingParams,
+    ) -> Result<Option<Vec<lsp::TextEdit>>> {
+        let lsp::TextDocumentIdentifier { uri } = params.text_document;
 
         if let Some(document) = self.documents.get(&uri) {
             let edits = document.get_formatting().await;
@@ -236,36 +302,38 @@ impl LanguageServer for Backend {
 
     async fn prepare_rename(
         &self,
-        params: TextDocumentPositionParams,
-    ) -> Result<Option<PrepareRenameResponse>> {
-        let TextDocumentPositionParams { text_document, position } = params;
-        let TextDocumentIdentifier { uri } = text_document;
+        params: lsp::TextDocumentPositionParams,
+    ) -> Result<Option<lsp::PrepareRenameResponse>> {
+        let lsp::TextDocumentPositionParams { text_document, position } = params;
+        let lsp::TextDocumentIdentifier { uri } = text_document;
 
         if let Some(document) = self.documents.get(&uri) {
-            Ok(document.get_prepare_rename(position).await.map(PrepareRenameResponse::Range))
+            Ok(document.get_prepare_rename(position).await.map(lsp::PrepareRenameResponse::Range))
         } else {
             self.log(LogEvent::PrepareRenameUnopened { uri }).await;
             Ok(None)
         }
     }
 
-    async fn rename(&self, params: RenameParams) -> Result<Option<WorkspaceEdit>> {
-        let RenameParams { new_name, .. } = params;
-        let TextDocumentPositionParams { text_document, position } = params.text_document_position;
-        let TextDocumentIdentifier { uri } = text_document;
+    async fn rename(&self, params: lsp::RenameParams) -> Result<Option<lsp::WorkspaceEdit>> {
+        let lsp::RenameParams { new_name, .. } = params;
+        let lsp::TextDocumentPositionParams { text_document, position } =
+            params.text_document_position;
+        let lsp::TextDocumentIdentifier { uri } = text_document;
 
         if let Some(document) = self.documents.get(&uri) {
             let edits = document
                 .get_references(position, true)
                 .await
                 .into_iter()
-                .map(|range| TextEdit { range, new_text: new_name.clone() })
+                .map(|range| lsp::TextEdit { range, new_text: new_name.clone() })
                 .collect();
 
             let mut changes = HashMap::with_capacity(1);
             changes.insert(uri, edits);
 
-            let workspace_edit = WorkspaceEdit { changes: Some(changes), ..Default::default() };
+            let workspace_edit =
+                lsp::WorkspaceEdit { changes: Some(changes), ..Default::default() };
 
             Ok(Some(workspace_edit))
         } else {
@@ -274,23 +342,26 @@ impl LanguageServer for Backend {
         }
     }
 
-    async fn hover(&self, params: HoverParams) -> Result<Option<Hover>> {
-        let TextDocumentPositionParams { text_document, position } =
+    async fn hover(&self, params: lsp::HoverParams) -> Result<Option<lsp::Hover>> {
+        let lsp::TextDocumentPositionParams { text_document, position } =
             params.text_document_position_params;
-        let TextDocumentIdentifier { uri } = text_document;
+        let lsp::TextDocumentIdentifier { uri } = text_document;
 
         if let Some(document) = self.documents.get(&uri) {
-            Ok(document.get_hover(position).await)
+            Ok(document.get_hover(position, self.features().markdown_hover).await)
         } else {
             self.log(LogEvent::HoverUnopened { uri }).await;
             Ok(None)
         }
     }
 
-    async fn completion(&self, params: CompletionParams) -> Result<Option<CompletionResponse>> {
-        let CompletionParams { text_document_position, .. } = params;
-        let TextDocumentPositionParams { text_document, position } = text_document_position;
-        let TextDocumentIdentifier { uri } = text_document;
+    async fn completion(
+        &self,
+        params: lsp::CompletionParams,
+    ) -> Result<Option<lsp::CompletionResponse>> {
+        let lsp::CompletionParams { text_document_position, .. } = params;
+        let lsp::TextDocumentPositionParams { text_document, position } = text_document_position;
+        let lsp::TextDocumentIdentifier { uri } = text_document;
 
         if let Some(document) = self.documents.get(&uri) {
             Ok(document.get_completion(position).await.map(Into::into))

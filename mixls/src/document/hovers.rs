@@ -63,8 +63,8 @@ impl<'a> Factory<'a> {
             offsets,
             parse,
             assemble,
-            hovers: Default::default(),
-            hovers_lookup: Default::default(),
+            hovers: Vec::default(),
+            hovers_lookup: RangeInclusiveMap::default(),
         }
     }
 
@@ -86,7 +86,7 @@ impl<'a> Factory<'a> {
 
     fn add_hover_with_range(&mut self, lookup_span: Span, range_span: Span, contents: String) {
         let index = self.hovers.len();
-        let range = self.offsets.span_to_range(range_span).unwrap();
+        let range = self.offsets.range_of(range_span);
         self.hovers.push(DocumentHoverEntry { contents, range });
         self.hovers_lookup.insert(lookup_span.start..=lookup_span.end, index);
     }

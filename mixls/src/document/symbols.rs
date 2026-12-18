@@ -136,8 +136,8 @@ impl SymbolDb {
 
         for def in factory_entry.definitions {
             let reference_pos = references.len();
-            let range = offsets.span_to_range(def.span).unwrap();
-            let selection_range = offsets.span_to_range(def.selection_span).unwrap();
+            let range = offsets.range_of(def.span);
+            let selection_range = offsets.range_of(def.selection_span);
             let index_entry = IndexEntry { entry_pos, reference_pos };
 
             definitions.push(SymbolDef { range, selection_range });
@@ -149,12 +149,12 @@ impl SymbolDb {
 
         for span in factory_entry.references {
             let reference_pos = references.len();
-            let range = offsets.span_to_range(span).unwrap();
+            let range = offsets.range_of(span);
             let index_entry = IndexEntry { entry_pos, reference_pos };
 
             references.push(SymbolRef { range, is_definition: false });
 
-            self.index.insert(span.start..=span.end, index_entry)
+            self.index.insert(span.start..=span.end, index_entry);
         }
 
         self.entries.push(SymbolDbEntry {
@@ -188,7 +188,7 @@ impl FactorySymbolEntry {
             0 => Some(Word::POS_ZERO),
             // Has definition.
             1 => {
-                let span = self.definitions[0].span;
+                let span = self.definitions[0].selection_span;
                 assemble
                     .kind()
                     .ok()?
@@ -196,7 +196,7 @@ impl FactorySymbolEntry {
                     .symbols()
                     .iter()
                     .find(|info| info.definition() == Some(span))
-                    .map(|info| info.value())
+                    .map(mixlib::asm::SymbolDebugInfo::value)
             }
             // Multiply defined.
             _ => None,
@@ -224,16 +224,16 @@ impl<'a> Factory<'a> {
             offsets,
             parse,
             assemble,
-            active_symbols: Default::default(),
-            inactive_symbols: Default::default(),
-            future_refs: Default::default(),
+            active_symbols: HashMap::default(),
+            inactive_symbols: Vec::default(),
+            future_refs: HashMap::default(),
         }
     }
 
     fn create(mut self) -> SymbolDb {
         self.on_ast(self.parse.ast());
 
-        let mut dest = SymbolDb { entries: Default::default(), index: Default::default() };
+        let mut dest = SymbolDb { entries: Vec::default(), index: RangeInclusiveMap::default() };
 
         for entry in self.inactive_symbols {
             dest.add_entry(self.offsets, self.assemble, entry);
@@ -268,10 +268,10 @@ impl<'a> Factory<'a> {
 
         match line.op_address().kind() {
             ast::OpAddressKind::Mix(mix) => self.on_mix(mix),
-            ast::OpAddressKind::Equ(wvalue) => self.on_wvalue(wvalue),
-            ast::OpAddressKind::Orig(wvalue) => self.on_wvalue(wvalue),
-            ast::OpAddressKind::Con(wvalue) => self.on_wvalue(wvalue),
-            ast::OpAddressKind::End(wvalue) => self.on_wvalue(wvalue),
+            ast::OpAddressKind::Equ(wvalue)
+            | ast::OpAddressKind::Orig(wvalue)
+            | ast::OpAddressKind::Con(wvalue)
+            | ast::OpAddressKind::End(wvalue) => self.on_wvalue(wvalue),
             ast::OpAddressKind::Alf(_) => {}
         }
     }
@@ -281,7 +281,7 @@ impl<'a> Factory<'a> {
         let make_definition = || FactorySymbolDef { span: line.span(), selection_span: loc.span() };
 
         let mut make_entry = || FactorySymbolEntry {
-            name: name_symbol(&self.offsets, loc.span(), symbol),
+            name: name_symbol(self.offsets, loc.span(), symbol),
             symbol,
             definitions: vec![make_definition()],
             references: self.future_refs.remove(&symbol).unwrap_or_default(),
@@ -368,7 +368,7 @@ impl<'a> Factory<'a> {
                 }
                 Entry::Vacant(vacant) => {
                     vacant.insert(FactorySymbolEntry {
-                        name: name_symbol(&self.offsets, atomic.span(), symbol),
+                        name: name_symbol(self.offsets, atomic.span(), symbol),
                         symbol,
                         definitions: Vec::new(),
                         references: vec![atomic.span()],
@@ -389,7 +389,7 @@ impl<'a> Factory<'a> {
 fn name_symbol(offsets: &DocumentOffsets, span: Span, symbol: Symbol) -> String {
     match symbol {
         Symbol::Local(index) => {
-            let lineno = offsets.offset_to_lineno(span.start).unwrap();
+            let lineno = offsets.offset_to_lineno(span.start).unwrap_or(0);
             format!("Local {index} (Line {lineno})")
         }
         Symbol::NonLocal(name) => name.to_string(),
@@ -435,5 +435,27 @@ mod tests {
         let definition = entry.definitions().next().unwrap();
 
         assert_eq!(definition.selection_range().start.line, 1);
+    }
+
+    #[test]
+    fn symbol_db_resolves_values_of_defined_symbols() {
+        let db = symbol_db("X EQU 7\n ORIG 100\nY NOP\n END Y\n");
+        let value_of = |name: &str| {
+            db.symbol_entries()
+                .find(|entry| entry.name() == name)
+                .and_then(super::SymbolDbEntry::value)
+        };
+
+        assert_eq!(value_of("X").map(|word| word.to_string()), Some("7".into()));
+        assert_eq!(value_of("Y").map(|word| word.to_string()), Some("100".into()));
+    }
+
+    #[test]
+    fn symbol_db_has_no_value_for_undefined_symbols_in_broken_programs() {
+        let db = symbol_db("X EQU 7\nX EQU 8\n END 0\n");
+        let x = db.symbol_entries().find(|entry| entry.name() == "X").unwrap();
+
+        // Multiply defined and the program does not assemble.
+        assert_eq!(x.value(), None);
     }
 }

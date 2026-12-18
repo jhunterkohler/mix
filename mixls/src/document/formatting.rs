@@ -32,15 +32,15 @@ impl DocumentFormatting {
 
                     offset = new_offset;
                     edits.push(lsp::TextEdit {
-                        range: offsets.span_to_range(span).unwrap(),
+                        range: offsets.range_of(span),
                         new_text: String::new(),
-                    })
+                    });
                 }
                 Chunk::Insert(part) => {
-                    let start = offsets.offset_to_position(offset).unwrap();
+                    let start = offsets.range_of(Span::empty(offset)).start;
                     let range = lsp::Range::new(start, start);
 
-                    edits.push(lsp::TextEdit { range, new_text: part.to_string() })
+                    edits.push(lsp::TextEdit { range, new_text: part.to_string() });
                 }
             }
         }

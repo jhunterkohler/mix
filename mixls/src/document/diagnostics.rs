@@ -74,7 +74,7 @@ impl<'a> Factory<'a> {
 
     fn parse_err_diagnostic(&self, err: &ast::ParseError) -> DocumentDiagnosticEntry {
         DocumentDiagnosticEntry {
-            range: self.offsets.span_to_range(err.span()).unwrap(),
+            range: self.offsets.range_of(err.span()),
             severity: lsp::DiagnosticSeverity::ERROR,
             message: format!("Parse Error: {err}"),
         }
@@ -82,7 +82,7 @@ impl<'a> Factory<'a> {
 
     fn assembly_err_diagnostic(&self, err: &asm::AssemblyError) -> DocumentDiagnosticEntry {
         DocumentDiagnosticEntry {
-            range: self.offsets.span_to_range(err.span()).unwrap(),
+            range: self.offsets.range_of(err.span()),
             severity: lsp::DiagnosticSeverity::ERROR,
             message: format!("Assembly Error: {err}"),
         }

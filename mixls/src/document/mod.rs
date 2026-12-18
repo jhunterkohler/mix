@@ -33,10 +33,10 @@ pub struct Document {
 }
 
 impl Document {
-    pub fn new(uri: lsp::Uri, version: i32, text: String) -> Document {
+    pub fn new(uri: lsp::Uri, version: i32, text: String) -> Self {
         let offsets = DocumentOffsets::new(&text);
 
-        Document {
+        Self {
             uri,
             version,
             text,
@@ -111,7 +111,7 @@ impl Document {
         entry
             .references()
             .filter(|sref| include_declaration || !sref.is_definition())
-            .map(|sref| sref.range())
+            .map(symbols::SymbolRef::range)
             .collect()
     }
 
@@ -124,7 +124,7 @@ impl Document {
             return Vec::new();
         };
 
-        entry.definitions().map(|def| def.selection_range()).collect()
+        entry.definitions().map(symbols::SymbolDef::selection_range).collect()
     }
 
     pub async fn get_highlights(&self, pos: lsp::Position) -> Vec<lsp::DocumentHighlight> {
@@ -136,7 +136,7 @@ impl Document {
             return Vec::new();
         };
 
-        entry.references().map(|sref| sref.highlight()).collect()
+        entry.references().map(symbols::SymbolRef::highlight).collect()
     }
 
     pub async fn get_prepare_rename(&self, pos: lsp::Position) -> Option<lsp::Range> {
@@ -153,7 +153,7 @@ impl Document {
             .flat_map(|entry| {
                 entry.definitions().map(|def| lsp::DocumentSymbol {
                     name: entry.name().into(),
-                    detail: None,
+                    detail: entry.value().map(|value| format!("= {value}")),
                     kind: lsp::SymbolKind::CONSTANT,
                     tags: None,
                     #[expect(deprecated)]
@@ -170,13 +170,17 @@ impl Document {
         self.get_or_init_formatting().await.edits().collect()
     }
 
-    pub async fn get_hover(&self, pos: lsp::Position) -> Option<lsp::Hover> {
+    /// Gets the hover at `pos`. The contents are Markdown if `markdown` is set, which the client
+    /// must support, and plain text otherwise.
+    pub async fn get_hover(&self, pos: lsp::Position, markdown: bool) -> Option<lsp::Hover> {
         let offset = self.offsets.position_to_offset(pos)?;
+        let kind = if markdown { lsp::MarkupKind::Markdown } else { lsp::MarkupKind::PlainText };
 
         self.get_or_init_hovers().await.hover_at(offset).map(|hover| lsp::Hover {
-            contents: lsp::HoverContents::Scalar(lsp::MarkedString::String(
-                hover.contents().into(),
-            )),
+            contents: lsp::HoverContents::Markup(lsp::MarkupContent {
+                kind,
+                value: hover.contents().into(),
+            }),
             range: Some(hover.range()),
         })
     }
