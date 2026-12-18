@@ -9,14 +9,22 @@ use siphasher::sip::SipHasher13;
 use thiserror::Error;
 
 use crate::asm::{Instruction, InstructionIndex, Op};
-use crate::ast::*;
+use crate::ast::{
+    APart, APartKind, AlfString, Ast, AtomicExpr, AtomicExprKind, Expr,
+    ExprBinOp, FPart, FPartKind, IPart, IPartKind, Line, Loc, MixOpAddress,
+    OpAddressKind, WValue,
+};
 use crate::mem::MemoryAddress;
 use crate::num::{Byte, FieldSpec, LocationCounter, Short, Sign, Word};
 use crate::source::Span;
 use crate::symbol::{Symbol, SymbolName};
 use crate::word;
 
-use super::*;
+use super::{
+    AlfStringDebugInfo, ConstantDebugInfo, LiteralConstantDebugInfo,
+    LocationLiteralDebugInfo, Program, ProgramDebugInfo, ProgramSection,
+    SourceMapEntry, SymbolDebugInfo,
+};
 
 /// Enum storing the type of an error that can arise during assembly.
 #[non_exhaustive]
@@ -172,7 +180,7 @@ struct FutureRefInsert {
     pos: DataPos,
 }
 
-/// Return value of of Assembler::push_data operation.
+/// Return value of of `Assembler::push_data` operation.
 #[derive(Debug)]
 struct DataInfo {
     /// Address of data.
@@ -270,22 +278,22 @@ impl<'a> Assembler<'a> {
             ast,
             source,
             source_path,
-            source_map: Default::default(),
+            source_map: FxHashMap::default(),
             sections: vec![ProgramSection {
                 address: MemoryAddress::default(),
                 data: Vec::new(),
             }],
-            entry_point: Default::default(),
-            inactive_symbols: Default::default(),
-            active_symbols: Default::default(),
-            future_ref_inserts: Default::default(),
-            literal_constants: Default::default(),
-            literal_constant_inserts: Default::default(),
-            strings: Default::default(),
-            constants: Default::default(),
-            location_literals: Default::default(),
-            location_counter: Default::default(),
-            errors: Default::default(),
+            entry_point: Option::default(),
+            inactive_symbols: Vec::default(),
+            active_symbols: FxHashMap::default(),
+            future_ref_inserts: FxHashMap::default(),
+            literal_constants: Vec::default(),
+            literal_constant_inserts: Vec::default(),
+            strings: Vec::default(),
+            constants: Vec::default(),
+            location_literals: Vec::default(),
+            location_counter: LocationCounter::default(),
+            errors: Vec::default(),
         }
     }
 
@@ -301,8 +309,7 @@ impl<'a> Assembler<'a> {
 
     /// Add a `NoEntryPoint` error.
     fn err_no_entry_point(&mut self) {
-        let end =
-            self.ast.lines().last().map(|l| l.span().end).unwrap_or_default();
+        let end = self.ast.lines().last().map_or_default(|l| l.span().end);
         let span = Span::empty(end);
         let kind = AssemblyErrorKind::NoEntryPoint;
 
@@ -402,7 +409,7 @@ impl<'a> Assembler<'a> {
         let span = f_part.span();
         let kind = AssemblyErrorKind::FieldOutOfRange { value };
 
-        self.errors.push(AssemblyError { span, kind })
+        self.errors.push(AssemblyError { span, kind });
     }
 
     /// Add an `InvalidField` error.
@@ -410,7 +417,7 @@ impl<'a> Assembler<'a> {
         let span = mix.f_part().span();
         let kind = AssemblyErrorKind::InvalidField { op: mix.op(), value };
 
-        self.errors.push(AssemblyError { span, kind })
+        self.errors.push(AssemblyError { span, kind });
     }
 
     /// Add an `InvalidAddress` error.
@@ -425,7 +432,7 @@ impl<'a> Assembler<'a> {
         let span = mix.i_part().span();
         let kind = AssemblyErrorKind::InvalidIndex { value };
 
-        self.errors.push(AssemblyError { span, kind })
+        self.errors.push(AssemblyError { span, kind });
     }
 
     /// Add an `InvalidEntryPoint` error.
@@ -433,14 +440,14 @@ impl<'a> Assembler<'a> {
         let span = w_value.span();
         let kind = AssemblyErrorKind::InvalidEntryPoint { value };
 
-        self.errors.push(AssemblyError { span, kind })
+        self.errors.push(AssemblyError { span, kind });
     }
 
     fn err_location_counter_overflow(&mut self, line: &Line) {
         let span = line.span();
         let kind = AssemblyErrorKind::LocationCounterOverflow;
 
-        self.errors.push(AssemblyError { span, kind })
+        self.errors.push(AssemblyError { span, kind });
     }
 
     /// One time assemble given the `Assembler`'s configuration.
@@ -664,29 +671,28 @@ impl<'a> Assembler<'a> {
                 + self.future_ref_inserts.len()
                 - self.future_ref_inserts.contains_key(&loc.symbol()) as usize;
 
-            match offset
+            if let Some(value) = offset
                 .checked_add(self.location_counter.to_usize())
                 .and_then(|sum| LocationCounter::try_from(sum).ok())
             {
-                Some(value) => self.define_symbol(loc, value.into()),
-                None => {
-                    self.err_location_counter_overflow(line);
+                self.define_symbol(loc, value.into());
+            } else {
+                self.err_location_counter_overflow(line);
 
-                    // The resolution below will only give an error to the
-                    // same effect as counter overflow.
-                    return;
-                }
+                // The resolution below will only give an error to the
+                // same effect as counter overflow.
+                return;
             }
         }
 
         // Short circuit errors during insertion.
         let _ = self
             .insert_future_refs(line)
-            .and_then(|_| self.insert_literal_constants(line));
+            .and_then(|()| self.insert_literal_constants(line));
     }
 
     /// Set the address field of the insert position to value.
-    fn fixup_insert(&mut self, pos: DataPos, value: Word) {
+    fn fixup_insert(&mut self, pos: &DataPos, value: Word) {
         let target =
             &mut self.sections[pos.section_index].data[pos.section_offset];
 
@@ -705,7 +711,7 @@ impl<'a> Assembler<'a> {
             info.references.push(insert.reference);
 
             let value = info.value;
-            self.fixup_insert(insert.pos, value);
+            self.fixup_insert(&insert.pos, value);
         } else {
             self.future_ref_inserts.entry(symbol).or_default().push(insert);
         }
@@ -719,7 +725,7 @@ impl<'a> Assembler<'a> {
 
             for insert in inserts {
                 references.push(insert.reference);
-                self.fixup_insert(insert.pos, value);
+                self.fixup_insert(&insert.pos, value);
             }
 
             let debug_info = SymbolDebugInfo {
@@ -744,7 +750,7 @@ impl<'a> Assembler<'a> {
                 address,
             };
 
-            self.fixup_insert(insert.pos, address.into());
+            self.fixup_insert(&insert.pos, address.into());
             self.literal_constants.push(debug_info);
         }
 
@@ -766,22 +772,19 @@ impl<'a> Assembler<'a> {
                 Ok(self.location_counter.into())
             }
             AtomicExprKind::Symbol(symbol) => {
-                match self.active_symbols.get_mut(symbol) {
-                    Some(info) => {
-                        info.references.push(atomic_expr.span());
-                        Ok(info.value)
-                    }
-                    None => {
-                        self.err_undefined_symbol(atomic_expr, *symbol);
-                        Err(())
-                    }
+                if let Some(info) = self.active_symbols.get_mut(symbol) {
+                    info.references.push(atomic_expr.span());
+                    Ok(info.value)
+                } else {
+                    self.err_undefined_symbol(atomic_expr, *symbol);
+                    Err(())
                 }
             }
             AtomicExprKind::Number(number) => u32::try_from(*number)
                 .ok()
                 .and_then(|as_u32| Word::from_sign_u32(Sign::Plus, as_u32))
                 .ok_or_else(|| {
-                    self.err_number_out_of_range(atomic_expr, *number)
+                    self.err_number_out_of_range(atomic_expr, *number);
                 }),
         }
     }
@@ -791,7 +794,7 @@ impl<'a> Assembler<'a> {
         let mut error = false;
         let mut value = self
             .eval_atomic_expr(expr.head())
-            .inspect_err(|_| error = true)
+            .inspect_err(|()| error = true)
             .unwrap_or_default();
 
         if expr.sign() == Some(Sign::Minus) {
@@ -801,7 +804,7 @@ impl<'a> Assembler<'a> {
         for (bin_op, atomic_expr) in expr.tail() {
             let rhs = self
                 .eval_atomic_expr(atomic_expr)
-                .inspect_err(|_| error = true)
+                .inspect_err(|()| error = true)
                 .unwrap_or_default();
 
             value = match bin_op {
@@ -856,7 +859,7 @@ impl<'a> Assembler<'a> {
         for (expr, f_part) in w_value.parts() {
             let expr_value = self
                 .eval_expr(expr)
-                .inspect_err(|_| error = true)
+                .inspect_err(|()| error = true)
                 .unwrap_or_default();
 
             value = match f_part.kind() {
@@ -864,17 +867,21 @@ impl<'a> Assembler<'a> {
                 FPartKind::Expr(f_part_expr) => {
                     let f_part_val = self
                         .eval_expr(f_part_expr)
-                        .inspect_err(|_| error = true)
+                        .inspect_err(|()| error = true)
                         .unwrap_or_default();
 
                     Byte::try_from(f_part_val)
                         .ok()
                         .and_then(FieldSpec::from_byte)
-                        .map(|spec| value.with_store(expr_value, spec))
-                        .unwrap_or_else(|| {
-                            self.err_field_out_of_range(f_part, f_part_val);
-                            Word::POS_ZERO
-                        })
+                        .map_or_else(
+                            || {
+                                self.err_field_out_of_range(
+                                    f_part, f_part_val,
+                                );
+                                Word::POS_ZERO
+                            },
+                            |spec| value.with_store(expr_value, spec),
+                        )
                 }
             }
         }
@@ -1020,7 +1027,7 @@ impl<'a> Assembler<'a> {
 
             for insert in inserts {
                 if Short::try_from(value).is_ok() {
-                    self.fixup_insert(insert.pos, value);
+                    self.fixup_insert(&insert.pos, value);
                 } else {
                     self.err_invalid_address(insert.reference, value);
                 }
@@ -1047,6 +1054,7 @@ mod tests {
     use std::error::Error;
     use std::str::FromStr;
 
+    use crate::asm::OpCode;
     use crate::char::Char;
     use crate::symbol::{SymbolIndex, SymbolName};
 
@@ -1231,7 +1239,7 @@ mod tests {
                     value: make_word(100000)
                 }
             }])
-        )
+        );
     }
 
     #[test]
@@ -1247,7 +1255,7 @@ mod tests {
                     value: make_word(4001)
                 }
             },])
-        )
+        );
     }
 
     #[test]
@@ -1420,7 +1428,7 @@ mod tests {
         ";
         let ast = Ast::from_str(src).unwrap();
         let program = assemble(&ast, src, None).unwrap();
-        let [w1, w2, w3, w4] = [1, 2, 3, 4].map(|v| make_word(v));
+        let [w1, w2, w3, w4] = [1, 2, 3, 4].map(make_word);
         let [m1000, m2000] =
             [1000, 2000].map(|v| MemoryAddress::try_from(v).unwrap());
 
@@ -1592,8 +1600,8 @@ mod tests {
     #[test]
     fn assemble_ok_location_literal_debug_info() {
         let src = " ORIG 2000\n CON *\n END 0";
-        let ast = Ast::from_str(&src).unwrap();
-        let program = assemble(&ast, &src, None).unwrap();
+        let ast = Ast::from_str(src).unwrap();
+        let program = assemble(&ast, src, None).unwrap();
 
         dbg!(ast);
 
@@ -1603,7 +1611,7 @@ mod tests {
                 span: Span::new(16, 17),
                 value: LocationCounter::try_from(2000).unwrap()
             }]
-        )
+        );
     }
 
     fn assemble_instruction(src: &str) -> Instruction {

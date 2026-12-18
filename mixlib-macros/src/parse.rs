@@ -91,15 +91,15 @@ fn parse_ranged_int(
     // `LitInt` syntax.
     let val: i128 = lit.base10_parse()?;
 
-    if !(min..=max).contains(&val) {
+    if (min..=max).contains(&val) {
+        Ok(lit)
+    } else {
         Err(Error::new_spanned(
             lit,
             format!(
                 "literal value '{val}' out of range of {name} ({min}..={max})"
             ),
         ))
-    } else {
-        Ok(lit)
     }
 }
 
@@ -223,10 +223,8 @@ impl<const N: usize> Parse for ByteLitList<N> {
         if parts.len() == N {
             Ok(Self { parts })
         } else {
-            let span = parts
-                .first()
-                .map(|bl| bl.lit.span())
-                .unwrap_or_else(Span::call_site);
+            let span =
+                parts.first().map_or_else(Span::call_site, |bl| bl.lit.span());
 
             Err(Error::new(span, format!("expected {N} bytes")))
         }
@@ -235,7 +233,7 @@ impl<const N: usize> Parse for ByteLitList<N> {
 
 impl<const N: usize> ToTokens for ByteLitList<N> {
     fn to_tokens(&self, tokens: &mut TokenStream) {
-        self.parts.to_tokens(tokens)
+        self.parts.to_tokens(tokens);
     }
 }
 

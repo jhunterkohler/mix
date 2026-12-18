@@ -115,11 +115,7 @@ impl BreakpointDataMap {
         kind: BreakpointKind,
         condition: Box<dyn BreakpointCondition>,
     ) {
-        let data = BreakpointData {
-            kind,
-            condition: condition.into(),
-            is_enabled: true,
-        };
+        let data = BreakpointData { kind, condition, is_enabled: true };
 
         self.inner.insert(id, data);
     }
@@ -142,7 +138,7 @@ impl BreakpointDataMap {
 
     fn set_is_enabled(&mut self, id: BreakpointId, new_value: bool) {
         if let Some(data) = self.inner.get_mut(&id) {
-            data.is_enabled = new_value
+            data.is_enabled = new_value;
         }
     }
 
@@ -172,22 +168,22 @@ impl<K: Eq + Hash> BreakpointTrackingMap<K> {
         }
     }
 
-    fn get<Q: ?Sized>(&self, k: &Q) -> impl Iterator<Item = BreakpointId>
+    fn get<Q>(&self, k: &Q) -> impl Iterator<Item = BreakpointId>
     where
         K: Borrow<Q>,
-        Q: Hash + Eq,
+        Q: Hash + Eq + ?Sized,
     {
         self.inner.get(k).into_iter().flatten().copied()
     }
 
     fn clear(&mut self) {
-        self.inner.clear()
+        self.inner.clear();
     }
 }
 
 impl<K: Eq + Hash> Default for BreakpointTrackingMap<K> {
     fn default() -> Self {
-        Self { inner: Default::default() }
+        Self { inner: FxHashMap::default() }
     }
 }
 
@@ -212,6 +208,8 @@ pub(super) struct BreakpointManager {
 }
 
 impl BreakpointManager {
+    // Not yet called: `Emulator::load_program` is still unimplemented.
+    #[allow(dead_code)]
     pub fn load_program(&mut self, program: &Program) {
         self.source_map = program
             .debug_info()
@@ -298,15 +296,16 @@ impl BreakpointManager {
         for bp in self.breakpoints.iter() {
             match bp.kind() {
                 BreakpointKind::MemoryLocation { location } => {
-                    self.location_tracking.insert(*location, bp.id())
+                    self.location_tracking.insert(*location, bp.id());
                 }
                 BreakpointKind::SourceLocation { line } => {
                     if let Some(&location) = self.source_map.get(line) {
-                        self.location_tracking.insert(location.into(), bp.id())
+                        self.location_tracking
+                            .insert(location.into(), bp.id());
                     }
                 }
                 BreakpointKind::MemLoad { address } => {
-                    self.mem_load_tracking.insert(*address, bp.id())
+                    self.mem_load_tracking.insert(*address, bp.id());
                 }
                 BreakpointKind::MemStore { address } => {
                     self.mem_store_tracking.insert(*address, bp.id());
@@ -360,6 +359,6 @@ impl BreakpointManager {
                 !self.prev_active_breakpoints.contains(id)
                     && self.breakpoints.can_activate(*id, machine)
             }),
-        )
+        );
     }
 }

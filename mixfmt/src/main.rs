@@ -73,7 +73,7 @@ fn check_io_result(res: io::Result<()>) {
     res.unwrap_or_else(|e| {
         eprintln!("Error: {e}");
         process::exit(1);
-    })
+    });
 }
 
 fn main() {

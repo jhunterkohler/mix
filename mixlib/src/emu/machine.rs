@@ -19,11 +19,11 @@ pub struct Machine {
 impl Machine {
     pub fn new(devices: Option<DeviceList>) -> Self {
         Self {
-            registers: Default::default(),
+            registers: MachineRegisters::default(),
             overflow_toggle: Default::default(),
             comparison_indicator: Ordering::Equal,
             bus: Bus::new(devices),
-            location: Default::default(),
+            location: Short::default(),
         }
     }
 

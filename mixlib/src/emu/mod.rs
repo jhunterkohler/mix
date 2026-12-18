@@ -229,10 +229,10 @@ impl Emulator {
         Self {
             machine: Machine::new(devices),
             clock: 0,
-            bm: Default::default(),
-            inst: Default::default(),
-            inst_location: Default::default(),
-            inst_indexed_address: Default::default(),
+            bm: BreakpointManager::default(),
+            inst: Instruction::default(),
+            inst_location: MemoryAddress::default(),
+            inst_indexed_address: Short::default(),
         }
     }
 
@@ -248,7 +248,7 @@ impl Emulator {
         self.clock
     }
 
-    pub fn load_program(&mut self, program: &Program) {
+    pub fn load_program(&mut self, _program: &Program) {
         todo!();
     }
 
@@ -381,9 +381,10 @@ impl Emulator {
             FDIV { .. } => self.op_fdiv()?,
             NUM { .. } => self.op_num(),
             CHAR { .. } => self.op_char(),
-            HLT { .. } => {}
-            FLOT { .. } => self.op_flot()?,
-            FIX { .. } => self.op_fix()?,
+            // Halting should be checked in `do_inner_step`.
+            HLT { .. } => unreachable!(),
+            FLOT { .. } => self.op_flot(),
+            FIX { .. } => self.op_fix(),
             SLA { .. } => self.op_shift_a(num::machine::sla)?,
             SRA { .. } => self.op_shift_a(num::machine::sra)?,
             SLAX { .. } => self.op_shift_ax(num::machine::slax)?,
@@ -394,52 +395,52 @@ impl Emulator {
             SRB { .. } => self.op_shift_ax(num::machine::srb)?,
             MOVE { field, .. } => self.op_move(field)?,
             LDA { field, .. } => {
-                self.op_load_word(field, WordReg::A, false)?
+                self.op_load_word(field, WordReg::A, false)?;
             }
             LD1 { field, .. } => {
-                self.op_load_index(field, IndexReg::I1, false)?
+                self.op_load_index(field, IndexReg::I1, false)?;
             }
             LD2 { field, .. } => {
-                self.op_load_index(field, IndexReg::I2, false)?
+                self.op_load_index(field, IndexReg::I2, false)?;
             }
             LD3 { field, .. } => {
-                self.op_load_index(field, IndexReg::I3, false)?
+                self.op_load_index(field, IndexReg::I3, false)?;
             }
             LD4 { field, .. } => {
-                self.op_load_index(field, IndexReg::I4, false)?
+                self.op_load_index(field, IndexReg::I4, false)?;
             }
             LD5 { field, .. } => {
-                self.op_load_index(field, IndexReg::I5, false)?
+                self.op_load_index(field, IndexReg::I5, false)?;
             }
             LD6 { field, .. } => {
-                self.op_load_index(field, IndexReg::I6, false)?
+                self.op_load_index(field, IndexReg::I6, false)?;
             }
             LDX { field, .. } => {
-                self.op_load_word(field, WordReg::X, false)?
+                self.op_load_word(field, WordReg::X, false)?;
             }
             LDAN { field, .. } => {
-                self.op_load_word(field, WordReg::A, true)?
+                self.op_load_word(field, WordReg::A, true)?;
             }
             LD1N { field, .. } => {
-                self.op_load_index(field, IndexReg::I1, true)?
+                self.op_load_index(field, IndexReg::I1, true)?;
             }
             LD2N { field, .. } => {
-                self.op_load_index(field, IndexReg::I2, true)?
+                self.op_load_index(field, IndexReg::I2, true)?;
             }
             LD3N { field, .. } => {
-                self.op_load_index(field, IndexReg::I3, true)?
+                self.op_load_index(field, IndexReg::I3, true)?;
             }
             LD4N { field, .. } => {
-                self.op_load_index(field, IndexReg::I4, true)?
+                self.op_load_index(field, IndexReg::I4, true)?;
             }
             LD5N { field, .. } => {
-                self.op_load_index(field, IndexReg::I5, true)?
+                self.op_load_index(field, IndexReg::I5, true)?;
             }
             LD6N { field, .. } => {
-                self.op_load_index(field, IndexReg::I6, true)?
+                self.op_load_index(field, IndexReg::I6, true)?;
             }
             LDXN { field, .. } => {
-                self.op_load_word(field, WordReg::X, true)?
+                self.op_load_word(field, WordReg::X, true)?;
             }
             STA { field, .. } => self.op_store_word(field, WordReg::A)?,
             ST1 { field, .. } => self.op_store_index(field, IndexReg::I1)?,
@@ -467,142 +468,142 @@ impl Emulator {
             JNE { .. } => self.op_jump_cmp_cond(Ordering::is_ne),
             JLE { .. } => self.op_jump_cmp_cond(Ordering::is_le),
             JAN { .. } => {
-                self.op_jump_word(WordReg::A, Word::is_negative, false)
+                self.op_jump_word(WordReg::A, Word::is_negative, false);
             }
             JAZ { .. } => self.op_jump_word(WordReg::A, Word::is_zero, false),
             JAP { .. } => {
-                self.op_jump_word(WordReg::A, Word::is_positive, false)
+                self.op_jump_word(WordReg::A, Word::is_positive, false);
             }
             JANN { .. } => {
-                self.op_jump_word(WordReg::A, Word::is_negative, true)
+                self.op_jump_word(WordReg::A, Word::is_negative, true);
             }
             JANZ { .. } => self.op_jump_word(WordReg::A, Word::is_zero, true),
             JANP { .. } => {
-                self.op_jump_word(WordReg::A, Word::is_positive, true)
+                self.op_jump_word(WordReg::A, Word::is_positive, true);
             }
             JAE { .. } => self.op_jump_word(WordReg::A, Word::is_even, false),
             JAO { .. } => self.op_jump_word(WordReg::A, Word::is_even, true),
             J1N { .. } => {
-                self.op_jump_index(IndexReg::I1, Short::is_negative, false)
+                self.op_jump_index(IndexReg::I1, Short::is_negative, false);
             }
             J1Z { .. } => {
-                self.op_jump_index(IndexReg::I1, Short::is_zero, false)
+                self.op_jump_index(IndexReg::I1, Short::is_zero, false);
             }
             J1P { .. } => {
-                self.op_jump_index(IndexReg::I1, Short::is_positive, false)
+                self.op_jump_index(IndexReg::I1, Short::is_positive, false);
             }
             J1NN { .. } => {
-                self.op_jump_index(IndexReg::I1, Short::is_negative, true)
+                self.op_jump_index(IndexReg::I1, Short::is_negative, true);
             }
             J1NZ { .. } => {
-                self.op_jump_index(IndexReg::I1, Short::is_zero, true)
+                self.op_jump_index(IndexReg::I1, Short::is_zero, true);
             }
             J1NP { .. } => {
-                self.op_jump_index(IndexReg::I1, Short::is_positive, true)
+                self.op_jump_index(IndexReg::I1, Short::is_positive, true);
             }
             J2N { .. } => {
-                self.op_jump_index(IndexReg::I2, Short::is_negative, false)
+                self.op_jump_index(IndexReg::I2, Short::is_negative, false);
             }
             J2Z { .. } => {
-                self.op_jump_index(IndexReg::I2, Short::is_zero, false)
+                self.op_jump_index(IndexReg::I2, Short::is_zero, false);
             }
             J2P { .. } => {
-                self.op_jump_index(IndexReg::I2, Short::is_positive, false)
+                self.op_jump_index(IndexReg::I2, Short::is_positive, false);
             }
             J2NN { .. } => {
-                self.op_jump_index(IndexReg::I2, Short::is_negative, true)
+                self.op_jump_index(IndexReg::I2, Short::is_negative, true);
             }
             J2NZ { .. } => {
-                self.op_jump_index(IndexReg::I2, Short::is_zero, true)
+                self.op_jump_index(IndexReg::I2, Short::is_zero, true);
             }
             J2NP { .. } => {
-                self.op_jump_index(IndexReg::I2, Short::is_positive, true)
+                self.op_jump_index(IndexReg::I2, Short::is_positive, true);
             }
             J3N { .. } => {
-                self.op_jump_index(IndexReg::I3, Short::is_negative, false)
+                self.op_jump_index(IndexReg::I3, Short::is_negative, false);
             }
             J3Z { .. } => {
-                self.op_jump_index(IndexReg::I3, Short::is_zero, false)
+                self.op_jump_index(IndexReg::I3, Short::is_zero, false);
             }
             J3P { .. } => {
-                self.op_jump_index(IndexReg::I3, Short::is_positive, false)
+                self.op_jump_index(IndexReg::I3, Short::is_positive, false);
             }
             J3NN { .. } => {
-                self.op_jump_index(IndexReg::I3, Short::is_negative, true)
+                self.op_jump_index(IndexReg::I3, Short::is_negative, true);
             }
             J3NZ { .. } => {
-                self.op_jump_index(IndexReg::I3, Short::is_zero, true)
+                self.op_jump_index(IndexReg::I3, Short::is_zero, true);
             }
             J3NP { .. } => {
-                self.op_jump_index(IndexReg::I3, Short::is_positive, true)
+                self.op_jump_index(IndexReg::I3, Short::is_positive, true);
             }
             J4N { .. } => {
-                self.op_jump_index(IndexReg::I4, Short::is_negative, false)
+                self.op_jump_index(IndexReg::I4, Short::is_negative, false);
             }
             J4Z { .. } => {
-                self.op_jump_index(IndexReg::I4, Short::is_zero, false)
+                self.op_jump_index(IndexReg::I4, Short::is_zero, false);
             }
             J4P { .. } => {
-                self.op_jump_index(IndexReg::I4, Short::is_positive, false)
+                self.op_jump_index(IndexReg::I4, Short::is_positive, false);
             }
             J4NN { .. } => {
-                self.op_jump_index(IndexReg::I4, Short::is_negative, true)
+                self.op_jump_index(IndexReg::I4, Short::is_negative, true);
             }
             J4NZ { .. } => {
-                self.op_jump_index(IndexReg::I4, Short::is_zero, true)
+                self.op_jump_index(IndexReg::I4, Short::is_zero, true);
             }
             J4NP { .. } => {
-                self.op_jump_index(IndexReg::I4, Short::is_positive, true)
+                self.op_jump_index(IndexReg::I4, Short::is_positive, true);
             }
             J5N { .. } => {
-                self.op_jump_index(IndexReg::I5, Short::is_negative, false)
+                self.op_jump_index(IndexReg::I5, Short::is_negative, false);
             }
             J5Z { .. } => {
-                self.op_jump_index(IndexReg::I5, Short::is_zero, false)
+                self.op_jump_index(IndexReg::I5, Short::is_zero, false);
             }
             J5P { .. } => {
-                self.op_jump_index(IndexReg::I5, Short::is_positive, false)
+                self.op_jump_index(IndexReg::I5, Short::is_positive, false);
             }
             J5NN { .. } => {
-                self.op_jump_index(IndexReg::I5, Short::is_negative, true)
+                self.op_jump_index(IndexReg::I5, Short::is_negative, true);
             }
             J5NZ { .. } => {
-                self.op_jump_index(IndexReg::I5, Short::is_zero, true)
+                self.op_jump_index(IndexReg::I5, Short::is_zero, true);
             }
             J5NP { .. } => {
-                self.op_jump_index(IndexReg::I5, Short::is_positive, true)
+                self.op_jump_index(IndexReg::I5, Short::is_positive, true);
             }
             J6N { .. } => {
-                self.op_jump_index(IndexReg::I6, Short::is_negative, false)
+                self.op_jump_index(IndexReg::I6, Short::is_negative, false);
             }
             J6Z { .. } => {
-                self.op_jump_index(IndexReg::I6, Short::is_zero, false)
+                self.op_jump_index(IndexReg::I6, Short::is_zero, false);
             }
             J6P { .. } => {
-                self.op_jump_index(IndexReg::I6, Short::is_positive, false)
+                self.op_jump_index(IndexReg::I6, Short::is_positive, false);
             }
             J6NN { .. } => {
-                self.op_jump_index(IndexReg::I6, Short::is_negative, true)
+                self.op_jump_index(IndexReg::I6, Short::is_negative, true);
             }
             J6NZ { .. } => {
-                self.op_jump_index(IndexReg::I6, Short::is_zero, true)
+                self.op_jump_index(IndexReg::I6, Short::is_zero, true);
             }
             J6NP { .. } => {
-                self.op_jump_index(IndexReg::I6, Short::is_positive, true)
+                self.op_jump_index(IndexReg::I6, Short::is_positive, true);
             }
             JXN { .. } => {
-                self.op_jump_word(WordReg::X, Word::is_negative, false)
+                self.op_jump_word(WordReg::X, Word::is_negative, false);
             }
             JXZ { .. } => self.op_jump_word(WordReg::X, Word::is_zero, false),
             JXP { .. } => {
-                self.op_jump_word(WordReg::X, Word::is_positive, false)
+                self.op_jump_word(WordReg::X, Word::is_positive, false);
             }
             JXNN { .. } => {
-                self.op_jump_word(WordReg::X, Word::is_negative, true)
+                self.op_jump_word(WordReg::X, Word::is_negative, true);
             }
             JXNZ { .. } => self.op_jump_word(WordReg::X, Word::is_zero, true),
             JXNP { .. } => {
-                self.op_jump_word(WordReg::X, Word::is_positive, true)
+                self.op_jump_word(WordReg::X, Word::is_positive, true);
             }
             JXE { .. } => self.op_jump_word(WordReg::X, Word::is_even, false),
             JXO { .. } => self.op_jump_word(WordReg::X, Word::is_even, true),
@@ -634,8 +635,8 @@ impl Emulator {
             DEC6 { .. } => self.op_inc_dec_index(IndexReg::I6, true)?,
             ENT6 { .. } => self.op_ent_index(IndexReg::I6, false),
             ENN6 { .. } => self.op_ent_index(IndexReg::I6, true),
-            INCX { .. } => self.op_inc_dec_word(WordReg::A, false),
-            DECX { .. } => self.op_inc_dec_word(WordReg::A, true),
+            INCX { .. } => self.op_inc_dec_word(WordReg::X, false),
+            DECX { .. } => self.op_inc_dec_word(WordReg::X, true),
             ENTX { .. } => self.op_ent_word(WordReg::X, false),
             ENNX { .. } => self.op_ent_word(WordReg::X, true),
             CMPA { field, .. } => self.op_cmp_word(field, WordReg::A)?,
@@ -772,7 +773,7 @@ impl Emulator {
     }
 
     fn try_get_shift_bytes_for_inst(&self) -> Result<u32, EmulatorErrorKind> {
-        debug_assert!(self.inst.opcode() == OpCode::Shift);
+        debug_assert_eq!(self.inst.opcode(), OpCode::Shift);
 
         let bytes = self.inst_indexed_address.to_i16();
         if bytes >= 0 {
@@ -870,24 +871,20 @@ impl Emulator {
         Ok(())
     }
 
-    fn op_flot(&mut self) -> Result<(), EmulatorErrorKind> {
+    fn op_flot(&mut self) {
         let ra = self.reg_a();
         let (new_ra, overflow) = num::machine::flot(ra);
 
         self.set_reg_a(new_ra);
         self.maybe_set_overflow_toggle(overflow);
-
-        Ok(())
     }
 
-    fn op_fix(&mut self) -> Result<(), EmulatorErrorKind> {
+    fn op_fix(&mut self) {
         let ra = self.reg_a();
         let (new_ra, overflow) = num::machine::fix(ra);
 
         self.set_reg_a(new_ra);
         self.maybe_set_overflow_toggle(overflow);
-
-        Ok(())
     }
 
     fn op_fcmp(&mut self) -> Result<(), EmulatorErrorKind> {

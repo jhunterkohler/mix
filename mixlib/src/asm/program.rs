@@ -1,7 +1,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::bin::*;
+use crate::bin::{Decode, Encode};
 use crate::char::Char;
 use crate::mem::{MemoryAddress, MemoryRange};
 use crate::num::{LocationCounter, Word};

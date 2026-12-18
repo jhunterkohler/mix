@@ -79,6 +79,8 @@ struct ArrayGuard<'a, T> {
 impl<T> ArrayGuard<'_, T> {
     /// Push `value` to back of uninitialized array.
     unsafe fn push_unchecked(&mut self, value: T) {
+        // SAFETY: `push_unchecked` requires `self.init < self.buf.len()`, so the index is
+        // in bounds and `init + 1` cannot overflow.
         unsafe {
             self.buf.get_unchecked_mut(self.init).write(value);
             self.init = self.init.unchecked_add(1);
@@ -88,6 +90,8 @@ impl<T> ArrayGuard<'_, T> {
 
 impl<T> Drop for ArrayGuard<'_, T> {
     fn drop(&mut self) {
+        // SAFETY: The first `init` elements of `buf` have been initialized by
+        // `push_unchecked`, and are dropped exactly once here.
         unsafe { self.buf[..self.init].assume_init_drop() };
     }
 }
@@ -101,6 +105,8 @@ impl<T: Decode, const N: usize> Decode for [T; N] {
         let mut guard = ArrayGuard { buf: &mut buf, init: 0 };
 
         for _ in 0..N {
+            // SAFETY: The loop runs `N` times and `guard.buf` has length `N`, so `init < N`
+            // before each push.
             unsafe { guard.push_unchecked(T::decode(&mut r)?) };
         }
 
@@ -180,9 +186,10 @@ impl<T: Encode> Encode for Option<T> {
 /// Decodes the tagged layout written by the [`Encode`] impl.
 impl<T: Decode> Decode for Option<T> {
     fn decode<R: io::Read>(mut r: R) -> io::Result<Self> {
-        match bool::decode(&mut r)? {
-            true => Ok(Some(T::decode(&mut r)?)),
-            false => Ok(None),
+        if bool::decode(&mut r)? {
+            Ok(Some(T::decode(&mut r)?))
+        } else {
+            Ok(None)
         }
     }
 }
@@ -243,8 +250,7 @@ where
     fn decode<R: io::Read>(mut r: R) -> io::Result<Self> {
         let len = usize::decode(&mut r)?;
         if len <= MAX_COLLECTION_SIZE {
-            let mut dest =
-                Self::with_capacity_and_hasher(len, S::default());
+            let mut dest = Self::with_capacity_and_hasher(len, S::default());
 
             for _ in 0..len {
                 let k = K::decode(&mut r)?;

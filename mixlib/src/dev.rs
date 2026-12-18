@@ -86,18 +86,12 @@ impl DeviceKind {
 
     pub const fn supports_input(self) -> bool {
         use DeviceKind::*;
-        match self {
-            CardPunch | LinePrinter => false,
-            _ => true,
-        }
+        !matches!(self, CardPunch | LinePrinter)
     }
 
     pub const fn supports_output(self) -> bool {
         use DeviceKind::*;
-        match self {
-            CardReader => false,
-            _ => true,
-        }
+        !matches!(self, CardReader)
     }
 }
 
@@ -171,6 +165,8 @@ impl DeviceUnit {
     }
 
     pub const fn to_byte(self) -> Byte {
+        // SAFETY: Every `DeviceUnit` discriminant is at most `DeviceUnit::MAX`, which
+        // fits in a 6-bit `Byte`.
         unsafe { Byte::from_u8_unchecked(self as u8) }
     }
 
@@ -199,6 +195,8 @@ impl DeviceUnit {
     pub fn iter() -> impl Iterator<Item = Self> {
         (Self::MIN as u8..=Self::MAX as u8)
             .into_iter()
+            // SAFETY: `x` is within `MIN..=MAX`, and every value in that range is a valid
+            // `DeviceUnit` discriminant.
             .map(|x| unsafe { mem::transmute(x) })
     }
 }
@@ -231,17 +229,50 @@ impl TryFrom<Byte> for DeviceUnit {
     }
 }
 
+/// An I/O device.
+///
+/// # Safety
+///
+/// Implementors must expose a buffer of exactly one block for the device's
+/// kind, and must not access that buffer while an operation is in progress.
 pub unsafe trait Device {
     fn kind(&self) -> DeviceKind;
 
+    /// Returns the device's block buffer.
+    ///
+    /// # Safety
+    ///
+    /// The device must be idle: no operation may be in progress (see
+    /// [`wait`](Device::wait)).
     unsafe fn buf(&self) -> &[Word];
 
+    /// Returns the device's block buffer mutably.
+    ///
+    /// # Safety
+    ///
+    /// The device must be idle: no operation may be in progress (see
+    /// [`wait`](Device::wait)).
     unsafe fn buf_mut(&mut self) -> &mut [Word];
 
+    /// Starts an input operation that fills the buffer.
+    ///
+    /// # Safety
+    ///
+    /// The device must be idle, and the device kind must support input.
     unsafe fn input(&mut self, block: Word);
 
+    /// Starts an output operation that drains the buffer.
+    ///
+    /// # Safety
+    ///
+    /// The device must be idle, and the device kind must support output.
     unsafe fn output(&mut self, block: Word);
 
+    /// Performs a control operation.
+    ///
+    /// # Safety
+    ///
+    /// The device must be idle.
     unsafe fn control(&mut self, arg: Short, block: Word);
 
     fn wait(&mut self);
@@ -412,7 +443,7 @@ impl<R: io::BufRead> CharRead for R {
         for word in &mut words {
             let mut bytes = [Byte::MIN; 5];
 
-            for byte in bytes.iter_mut() {
+            for byte in &mut bytes {
                 let next = chars.next();
 
                 if matches!(next, None | Some((_, '\n')))

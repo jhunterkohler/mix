@@ -22,8 +22,8 @@ fn unpack_udword(
     lo_signbit: u32,
     value: u64,
 ) -> (Word, Word) {
-    debug_assert!(hi_signbit & !Word::SIGN_MASK == 0);
-    debug_assert!(lo_signbit & !Word::SIGN_MASK == 0);
+    debug_assert_eq!(hi_signbit & !Word::SIGN_MASK, 0);
+    debug_assert_eq!(lo_signbit & !Word::SIGN_MASK, 0);
 
     let hi_value = ((value >> 30) as u32) & Word::VALUE_MASK;
     let lo_value = (value as u32) & Word::VALUE_MASK;
@@ -548,6 +548,7 @@ pub fn char(ra: Word, rx: Word) -> (Word, Word) {
     unpack_udword(ra.mask_sign(), rx.mask_sign(), bytes)
 }
 
+#[derive(Clone, Copy)]
 struct RawFlt {
     signbit: u32,
     frac: u64,
@@ -586,7 +587,7 @@ fn flt_frac_overflow(mut flt: RawFlt) -> RawFlt {
 }
 
 fn flt_round(mut flt: RawFlt) -> RawFlt {
-    /// Byte::MAX/2 into the 5th byte represented by u64.
+    /// `Byte::MAX/2` into the 5th byte represented by u64.
     const TAIL_HALF: u64 = 32 << 34;
     const TAIL_MASK: u64 = (1 << 40) - 1;
     const HEAD_ONE: u64 = 1 << 40;

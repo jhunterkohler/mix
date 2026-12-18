@@ -151,7 +151,7 @@ mod tests {
     #[test]
     fn pseudo_op_docs_formatting() {
         for op in PseudoOp::iter() {
-            assert!(op.docs().ends_with("\n"));
+            assert!(op.docs().ends_with('\n'));
             assert!(op.docs().starts_with(&format!("`{}` - ", op.as_str())));
         }
     }

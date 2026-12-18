@@ -5,7 +5,11 @@ use rustc_hash::FxHashSet;
 use thiserror::Error;
 
 use crate::asm::Op;
-use crate::ast::*;
+use crate::ast::{
+    APart, APartKind, AlfString, Ast, AtomicExpr, AtomicExprKind, Expr,
+    ExprBinOp, FPart, FPartKind, IPart, IPartKind, Line, Loc, MixOpAddress,
+    OpAddress, OpAddressKind, Sign, Symbol, WValue,
+};
 use crate::char::Char;
 use crate::source::Span;
 use crate::symbol::{SymbolIndex, SymbolName};
@@ -148,7 +152,7 @@ struct Parser<'a> {
 impl<'a> Parser<'a> {
     /// Create new parser.
     fn new(src: &'a str) -> Self {
-        Parser { src, it: src.chars(), symbols: Default::default() }
+        Parser { src, it: src.chars(), symbols: FxHashSet::default() }
     }
 
     /// Returns true if end of input is reached.
@@ -605,7 +609,7 @@ impl<'a> Parser<'a> {
             let kind = ParseErrorKind::InvalidAlfStringTooLong;
             Err(ParseError { span, kind })
         } else {
-            Ok(AlfString { chars, span })
+            Ok(AlfString { span, chars })
         }
     }
 
@@ -663,7 +667,7 @@ impl<'a> Parser<'a> {
         if let Ok(ParsedSymbol { span, kind }) = self.parse_symbol() {
             match self.peek() {
                 // Binops indicate continuation of expression.
-                Some('+') | Some('-') | Some('*') | Some('/') | Some(':') => {}
+                Some('+' | '-' | '*' | '/' | ':') => {}
                 _ => match kind {
                     ParsedSymbolKind::LocalF(index) => {
                         let symbol = Symbol::Local(index);
@@ -844,7 +848,7 @@ impl<'a> Parser<'a> {
     }
 
     /// Return error if any more characters in input. Used for solo parsing
-    /// of atomic expressions, expressions, and W_values.
+    /// of atomic expressions, expressions, and w-values.
     fn expect_eof(&self) -> Result<(), ParseError> {
         match self.peek() {
             Some(c) => Err(self.unexpected_char_err(c)),
@@ -1024,7 +1028,7 @@ mod tests {
                 kind: ParseErrorKind::InvalidSymbolTooLong,
                 span: Span::from(0..11),
             })
-        )
+        );
     }
     #[test]
     fn parser_parse_symbol_err_invalid_symbol_no_alpha() {
@@ -1036,7 +1040,7 @@ mod tests {
                 kind: ParseErrorKind::InvalidSymbolNoAlpha,
                 span: Span::from(0..10),
             })
-        )
+        );
     }
 
     #[test]
@@ -1051,7 +1055,7 @@ mod tests {
             assert_eq!(
                 parser.parse_symbol(),
                 Ok(ParsedSymbol { span: Span::from(0..2), kind })
-            )
+            );
         }
     }
 
@@ -1071,7 +1075,7 @@ mod tests {
                     span: Span::from(0..src.len()),
                     kind: ParsedSymbolKind::NonLocal(name)
                 })
-            )
+            );
         }
     }
 
@@ -1229,7 +1233,7 @@ mod tests {
                     span: Span::from(0..2),
                     kind: ParseErrorKind::InvalidLocalSymbol
                 })
-            )
+            );
         }
     }
 
@@ -1504,7 +1508,7 @@ mod tests {
                     )],
                 }
             })
-        )
+        );
     }
 
     #[test]
@@ -1811,7 +1815,7 @@ mod tests {
                     span: Span::from(0..src.len()),
                     kind: ParseErrorKind::InvalidOp
                 })
-            )
+            );
         }
     }
 

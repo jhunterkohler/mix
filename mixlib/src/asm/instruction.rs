@@ -70,6 +70,8 @@ impl TryFrom<Byte> for InstructionIndex {
 
     fn try_from(value: Byte) -> Result<Self, Self::Error> {
         if value.to_u8() <= 6 {
+            // SAFETY: `InstructionIndex` is `repr(u8)` with contiguous discriminants 0..=6,
+            // `Byte` is `repr(transparent)` over `u8`, and `value <= 6` was just checked.
             Ok(unsafe { mem::transmute(value) })
         } else {
             Err(InvalidInstructionIndexError(()))
@@ -79,6 +81,7 @@ impl TryFrom<Byte> for InstructionIndex {
 
 impl From<InstructionIndex> for Byte {
     fn from(value: InstructionIndex) -> Self {
+        // SAFETY: `InstructionIndex` is `repr(u8)` and every discriminant fits in a `Byte`.
         unsafe { mem::transmute(value) }
     }
 }
@@ -98,6 +101,9 @@ struct InstructionData {
 
 impl InstructionData {
     fn to_inst(self) -> Instruction {
+        // SAFETY: `Instruction` is `repr(C, u8)` and `InstructionData` is `repr(C)` with
+        // the same field layout as every `Instruction` variant. Its `op` field is
+        // a valid `Op`, so the tag is always a valid discriminant.
         unsafe { mem::transmute(self) }
     }
 }
@@ -128,6 +134,8 @@ impl Instruction {
     }
 
     fn to_data(self) -> InstructionData {
+        // SAFETY: `Instruction` is `repr(C, u8)`, so it has the same layout as the
+        // `repr(C)` `InstructionData`: a tag followed by `address`, `index`, `field`.
         unsafe { mem::transmute(self) }
     }
 }
@@ -142,7 +150,7 @@ impl Eq for Instruction {}
 
 impl Hash for Instruction {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.to_data().hash(state)
+        self.to_data().hash(state);
     }
 }
 
@@ -201,12 +209,7 @@ macro_rules! op_matcher {
         (OpCode::$opcode, _)
     };
     ($opcode:ident, FieldSpec, $default_field:literal) => {
-        (OpCode::$opcode, 0..6)
-            | (OpCode::$opcode, 9..14)
-            | (OpCode::$opcode, 18..22)
-            | (OpCode::$opcode, 27..30)
-            | (OpCode::$opcode, 36..38)
-            | (OpCode::$opcode, 45)
+        (OpCode::$opcode, 0..6 | 9..14 | 18..22 | 27..30 | 36..38 | 45)
     };
     ($opcode:ident, DeviceUnit, $deafult_field:literal) => {
         (OpCode::$opcode, 0..=20)

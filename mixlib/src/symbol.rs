@@ -68,6 +68,11 @@ impl SymbolName {
         self.len as usize
     }
 
+    /// Returns `true` if `self` has a length of zero.
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
     /// Retusn `self` as a byte slice.
     ///
     /// ```
@@ -107,9 +112,7 @@ impl SymbolName {
     ///
     /// Returns successfully with a valid non-local symbol name in `src`, or
     /// an error otherwise.
-    pub fn from_bytes(
-        src: &[u8],
-    ) -> Result<Self, SymbolNameTryFromError> {
+    pub fn from_bytes(src: &[u8]) -> Result<Self, SymbolNameTryFromError> {
         Self::check_bytes(src)?;
 
         // SAFETY: Just checked src valid.
@@ -146,7 +149,7 @@ impl SymbolName {
             && matches!(src[1], b'H' | b'F' | b'B')
         {
             Err(SymbolNameTryFromError { kind: LocalSymbol })
-        } else if !src.iter().any(|b| b.is_ascii_uppercase()) {
+        } else if !src.iter().any(u8::is_ascii_uppercase) {
             Err(SymbolNameTryFromError { kind: NoAlpha })
         } else {
             Ok(())
@@ -228,8 +231,7 @@ impl Decode for SymbolName {
         r.read_exact(&mut buf[0..len])
             .map_err(EncodingError::replace_unexpected_eof)?;
 
-        Self::from_bytes(&buf[0..len])
-            .map_err(|_| EncodingError(()).into())
+        Self::from_bytes(&buf[0..len]).map_err(|_| EncodingError(()).into())
     }
 }
 

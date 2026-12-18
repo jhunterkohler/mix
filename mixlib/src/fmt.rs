@@ -190,10 +190,9 @@ impl<'a> Formatter<'a> {
             if loc.is_empty() {
                 // Entire line is empty.
                 return self.finish_empty_line();
-            } else {
-                // There is only a LOC.
-                self.dest.push_str(&self.src[loc]);
             }
+            // There is only a LOC.
+            self.dest.push_str(&self.src[loc]);
         } else {
             // LOC is given 10 columns.
             let spaces = SPACES[11usize.saturating_sub(loc.len()).max(1)];
@@ -231,7 +230,7 @@ impl<'a> Formatter<'a> {
 ///
 /// See the [module documentation](self) for the formatting rules applied.
 pub fn format(src: &str, dest: &mut String) {
-    Formatter::new(src, dest).format()
+    Formatter::new(src, dest).format();
 }
 
 /// Formats `src` as MIXAL source, returning the result as a new [`String`].

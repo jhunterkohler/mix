@@ -16,6 +16,8 @@ macro_rules! impl_int_repr {
             impl From<$FromT> for $IntT {
                 fn from(value: $FromT) -> Self {
                     let repr = <$ReprT as From<$FromT>>::from(value);
+                    // SAFETY: A `$FromT` converted into the representation type is always a
+                    // valid value of `$IntT`.
                     unsafe { $from_repr_unchecked(repr) }
                 }
             }
@@ -28,6 +30,8 @@ macro_rules! impl_int_repr {
                     // We must use `TryFrom` here. There won't always be
                     // `From` implementations since the representation type
                     // may be more permissive than our $int type.
+                    // SAFETY: `$IntT` values always fit in `$IntoT`, so this conversion cannot
+                    // fail.
                     unsafe {
                         <$IntoT as TryFrom<$ReprT>>::try_from(repr)
                             .unwrap_unchecked()

@@ -337,6 +337,8 @@ impl Short {
     /// ```
     pub const unsafe fn from_i16_unchecked(value: i16) -> Self {
         debug_assert!(value.unsigned_abs() <= Self::VALUE_MASK);
+        // SAFETY: `value` is in range by this function's safety contract, so the sign
+        // and magnitude passed on are valid.
         unsafe {
             if value >= 0 {
                 Self::from_sign_u16_unchecked(Sign::Plus, value as u16)
@@ -417,8 +419,8 @@ impl Short {
     /// ```
     pub const fn from_sign_bytes(sign: Sign, bytes: [Byte; 2]) -> Self {
         let sign_bit = (sign as u16) << Self::BITS;
-        let value_bits = (bytes[0].0 as u16) << 1 * Byte::BITS
-            | (bytes[1].0 as u16);
+        let value_bits =
+            (bytes[0].0 as u16) << Byte::BITS | (bytes[1].0 as u16);
 
         Self(sign_bit | value_bits)
     }
@@ -490,8 +492,8 @@ impl Short {
     /// ```
     pub const fn bytes(self) -> [Byte; 2] {
         [
-            Byte((self.0 >> 1 * Byte::BITS) as u8 & Byte::VALUE_MASK),
-            Byte((self.0 >> 0) as u8 & Byte::VALUE_MASK),
+            Byte((self.0 >> Byte::BITS) as u8 & Byte::VALUE_MASK),
+            Byte(self.0 as u8 & Byte::VALUE_MASK),
         ]
     }
 
@@ -990,10 +992,10 @@ impl Word {
     /// ```
     pub const fn from_sign_bytes(sign: Sign, bytes: [Byte; 5]) -> Self {
         let signbit = (sign as u32) << Self::BITS;
-        let value = (bytes[0].0 as u32) << 4 * Byte::BITS
-            | (bytes[1].0 as u32) << 3 * Byte::BITS
-            | (bytes[2].0 as u32) << 2 * Byte::BITS
-            | (bytes[3].0 as u32) << 1 * Byte::BITS
+        let value = (bytes[0].0 as u32) << (4 * Byte::BITS)
+            | (bytes[1].0 as u32) << (3 * Byte::BITS)
+            | (bytes[2].0 as u32) << (2 * Byte::BITS)
+            | (bytes[3].0 as u32) << Byte::BITS
             | (bytes[4].0 as u32);
 
         Self(signbit | value)
@@ -1072,11 +1074,11 @@ impl Word {
     /// ```
     pub const fn bytes(self) -> [Byte; 5] {
         [
-            Byte((self.0 >> 4 * Byte::BITS) as u8 & Byte::VALUE_MASK),
-            Byte((self.0 >> 3 * Byte::BITS) as u8 & Byte::VALUE_MASK),
-            Byte((self.0 >> 2 * Byte::BITS) as u8 & Byte::VALUE_MASK),
-            Byte((self.0 >> 1 * Byte::BITS) as u8 & Byte::VALUE_MASK),
-            Byte((self.0 >> 0) as u8 & Byte::VALUE_MASK),
+            Byte((self.0 >> (4 * Byte::BITS)) as u8 & Byte::VALUE_MASK),
+            Byte((self.0 >> (3 * Byte::BITS)) as u8 & Byte::VALUE_MASK),
+            Byte((self.0 >> (2 * Byte::BITS)) as u8 & Byte::VALUE_MASK),
+            Byte((self.0 >> Byte::BITS) as u8 & Byte::VALUE_MASK),
+            Byte(self.0 as u8 & Byte::VALUE_MASK),
         ]
     }
 
@@ -1365,11 +1367,11 @@ impl Word {
     /// );
     /// ```
     pub const fn with_address(self, value: Self) -> Self {
-        const LO2_MASK: u32 = (1 << 2 * Byte::BITS) - 1;
-        const LO3_MASK: u32 = (1 << 3 * Byte::BITS) - 1;
+        const LO2_MASK: u32 = (1 << (2 * Byte::BITS)) - 1;
+        const LO3_MASK: u32 = (1 << (3 * Byte::BITS)) - 1;
 
         let sign_bit = value.mask_sign();
-        let hi2 = (value.0 & LO2_MASK) << 3 * Byte::BITS;
+        let hi2 = (value.0 & LO2_MASK) << (3 * Byte::BITS);
         let lo3 = self.0 & LO3_MASK;
 
         Self(sign_bit | hi2 | lo3)
@@ -1389,9 +1391,9 @@ impl Word {
     /// ```
     pub const fn with_index(self, value: Self) -> Self {
         const BYTE1_MASK: u32 = (1 << Byte::BITS) - 1;
-        const BYTE3_MASK: u32 = BYTE1_MASK << 2 * Byte::BITS;
+        const BYTE3_MASK: u32 = BYTE1_MASK << (2 * Byte::BITS);
 
-        let third_byte = (value.0 & BYTE1_MASK) << 2 * Byte::BITS;
+        let third_byte = (value.0 & BYTE1_MASK) << (2 * Byte::BITS);
         let other_bits = self.0 & !BYTE3_MASK;
 
         Self(third_byte | other_bits)
@@ -1594,9 +1596,7 @@ impl LocationCounter {
 
     pub const fn location_after(address: MemoryAddress) -> Self {
         // SAFETY: MemoryAddress::MAX + 1 = 4000 < 4095 = LocationCounter::MAX
-        unsafe {
-            Self::from_usize_unchecked(address.to_usize() + 1)
-        }
+        unsafe { Self::from_usize_unchecked(address.to_usize() + 1) }
     }
 
     pub const fn increment(self) -> Option<Self> {
@@ -1711,6 +1711,9 @@ impl FieldSpec {
     }
 
     const fn masks(self) -> FieldSpecMasks {
+        // SAFETY: A `FieldSpec` is only constructed from a valid byte, and
+        // `FIELD_SPEC_MASKS` has an entry for every valid one. The byte is
+        // also less than 64, so the index is in bounds.
         unsafe { FIELD_SPEC_MASKS[self.byte as usize].unwrap_unchecked() }
     }
 }

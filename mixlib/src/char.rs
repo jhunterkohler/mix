@@ -196,6 +196,8 @@ macro_rules! define_char {
             /// ```
             pub const fn from_digit(num: u32) -> Option<Char> {
                 if num < 10 {
+                    // SAFETY: `num < 10`, so `Digit0 + num` is the discriminant of one of the
+                    // contiguous digit variants of the `repr(u8)` enum `Char`.
                     Some(unsafe { transmute(Char::Digit0 as u8 + num as u8) })
                 } else {
                     None
@@ -309,6 +311,7 @@ impl From<Char> for char {
 
 impl From<Char> for Byte {
     fn from(value: Char) -> Self {
+        // SAFETY: `Char` is `repr(u8)` and every discriminant is a valid `Byte`.
         unsafe { transmute(value) }
     }
 }

@@ -145,10 +145,13 @@ pub enum OpCode {
 
 impl OpCode {
     pub const fn to_byte(self) -> Byte {
+        // SAFETY: `OpCode` is `repr(u8)` and `Byte` is `repr(transparent)` over `u8`.
         unsafe { transmute(self) }
     }
 
     pub const fn from_byte(value: Byte) -> Self {
+        // SAFETY: `OpCode` covers every 6-bit `Byte` value, so any `Byte` is a valid
+        // discriminant.
         unsafe { transmute(value) }
     }
 }

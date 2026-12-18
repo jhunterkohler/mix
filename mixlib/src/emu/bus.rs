@@ -45,7 +45,7 @@ impl DeviceOpList {
     }
 
     fn add_op(&mut self, op: DeviceOp) {
-        self.inner.push(op)
+        self.inner.push(op);
     }
 
     fn iter(&self) -> impl Iterator<Item = DeviceOp> {
@@ -117,7 +117,7 @@ impl Bus {
     pub fn new(devices: Option<DeviceList>) -> Self {
         Self {
             devices: devices.unwrap_or_default(),
-            device_ops: Default::default(),
+            device_ops: DeviceOpList::default(),
             memory: Memory::default(),
         }
     }
@@ -173,9 +173,11 @@ impl Bus {
     ) -> Result<(), NoDeviceError> {
         self.wait(unit)?;
 
+        // SAFETY: `self.wait(unit)?` returned `Ok`, so a device is present at `unit`
+        // and it is idle.
         unsafe {
             let dev = self.devices.get_mut(unit).unwrap();
-            dev.control(arg, block)
+            dev.control(arg, block);
         }
 
         self.device_ops.add_op(DeviceOp { unit, kind: DeviceOpKind::Control });
@@ -191,6 +193,8 @@ impl Bus {
         self.wait(unit)?;
         self.check_write(range)?;
 
+        // SAFETY: `self.wait(unit)?` returned `Ok`, so a device is present at `unit`
+        // and idle. The destination range was checked by `check_write`.
         unsafe {
             let dev = self.devices.get_mut(unit).unwrap_unchecked();
             dev.input(block);
@@ -210,6 +214,8 @@ impl Bus {
         self.wait(unit)?;
         self.check_read(range)?;
 
+        // SAFETY: `self.wait(unit)?` returned `Ok`, so a device is present at `unit`
+        // and idle. The source range was checked by `check_read`.
         unsafe {
             let dev = self.devices.get_mut(unit).unwrap_unchecked();
             dev.buf_mut().copy_from_slice(&self.memory[range]);
@@ -227,6 +233,8 @@ impl Bus {
 
         if let Some((pos, op)) = self.device_ops.unit_pos_op(unit) {
             if let DeviceOpKind::Input(range) = op.kind {
+                // SAFETY: `dev.wait()` has completed, so the device's buffer is not being
+                // written to.
                 self.memory[range].copy_from_slice(unsafe { dev.buf() });
             }
 
@@ -252,7 +260,8 @@ impl Bus {
         field_spec: impl Into<Option<FieldSpec>>,
     ) -> Result<(), WriteConflictError> {
         self.check_write(address)?;
-        Ok(self.memory.store(address, value, field_spec))
+        self.memory.store(address, value, field_spec);
+        Ok(())
     }
 
     pub fn try_mem_move(

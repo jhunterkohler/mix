@@ -27,6 +27,8 @@ impl TryFrom<Reg> for IndexReg {
 
     fn try_from(value: Reg) -> Result<Self, Self::Error> {
         if value.is_index_reg() {
+            // SAFETY: `IndexReg` is `repr(u8)` and shares its discriminants with the
+            // matching variants of `Reg`, which `is_index_reg` just checked.
             Ok(unsafe { mem::transmute(value) })
         } else {
             Err(TryFromRegError(()))
@@ -46,6 +48,8 @@ impl TryFrom<Reg> for WordReg {
 
     fn try_from(value: Reg) -> Result<Self, Self::Error> {
         if value.is_word_reg() {
+            // SAFETY: `WordReg` is `repr(u8)` and shares its discriminants with the
+            // matching variants of `Reg`, which `is_word_reg` just checked.
             Ok(unsafe { mem::transmute(value) })
         } else {
             Err(TryFromRegError(()))
@@ -86,12 +90,16 @@ impl Reg {
 
 impl From<WordReg> for Reg {
     fn from(value: WordReg) -> Self {
+        // SAFETY: `WordReg` is `repr(u8)` and each variant has the same discriminant as
+        // the corresponding `Reg` variant.
         unsafe { mem::transmute(value) }
     }
 }
 
 impl From<IndexReg> for Reg {
     fn from(value: IndexReg) -> Self {
+        // SAFETY: `IndexReg` is `repr(u8)` and each variant has the same discriminant as
+        // the corresponding `Reg` variant.
         unsafe { mem::transmute(value) }
     }
 }
