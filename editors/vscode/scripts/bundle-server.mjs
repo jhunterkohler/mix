@@ -71,11 +71,24 @@ if (build.status !== 0) {
     process.exit(build.status ?? 1);
 }
 
+// Cargo knows where it builds: `CARGO_TARGET_DIR` or its configuration can move
+// it away from `target/`.
+const metadata = spawnSync(
+    "cargo",
+    ["metadata", "--format-version", "1", "--no-deps"],
+    { cwd: repoDir, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }
+);
+
+if (metadata.status !== 0) {
+    process.exit(metadata.status ?? 1);
+}
+
+const targetDir = JSON.parse(metadata.stdout).target_directory;
+
 // `--profile dev` writes to `debug`; every other profile uses its own name.
 const profileDir = profile === "dev" ? "debug" : profile;
 const built = join(
-    repoDir,
-    "target",
+    targetDir,
     ...(rustTarget ? [rustTarget] : []),
     profileDir,
     exe
