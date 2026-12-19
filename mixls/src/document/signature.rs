@@ -182,6 +182,7 @@ pub fn signature_help(line: &str, column: usize) -> Option<lsp::SignatureHelp> {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
 

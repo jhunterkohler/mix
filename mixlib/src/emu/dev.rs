@@ -898,6 +898,7 @@ impl<I: BufRead + Write + Seek + ?Sized> Device for PaperTape<I> {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
 

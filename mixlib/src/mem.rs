@@ -221,6 +221,7 @@ impl IndexMut<MemoryRange> for Memory {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
 

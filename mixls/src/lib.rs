@@ -1,5 +1,6 @@
 //! A language server for the MIX assembly language (MIXAL).
 
+#![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 // The `LanguageServer` trait requires every handler to be `async`, including those that never
 // need to await anything.
 #![allow(clippy::unused_async, clippy::unused_async_trait_impl)]

@@ -1,3 +1,5 @@
+#![cfg_attr(coverage_nightly, feature(coverage_attribute))]
+
 use anyhow::{self, Context};
 use clap::Parser;
 use human_panic::setup_panic;

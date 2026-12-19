@@ -408,6 +408,7 @@ fn name_undefined_symbol(symbol: Symbol) -> String {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
 

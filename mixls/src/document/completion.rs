@@ -336,6 +336,7 @@ fn field_completion(word: &str, op: Option<asm::Op>) -> Vec<lsp::CompletionItem>
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
 

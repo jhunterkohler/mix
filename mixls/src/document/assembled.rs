@@ -83,6 +83,7 @@ pub fn format_instruction(instruction: Instruction) -> String {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use mixlib::asm::assemble;
     use mixlib::ast::Ast;

@@ -380,6 +380,7 @@ impl_tuple_encoding! { T0:0, T1:1, T2:2, T3:3, T4:4 }
 impl_tuple_encoding! { T0:0, T1:1, T2:2, T3:3, T4:4, T5:5 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
 

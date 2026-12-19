@@ -2,6 +2,9 @@
 //!
 //! This crate provides utilities for working with Donald Knuth's MIX computer architecture and
 //! MIXAL (the MIX assembly language).
+#![cfg_attr(coverage_nightly, feature(coverage_attribute))]
+// Leaves the doc examples themselves out of coverage, as they are test code.
+#![cfg_attr(coverage_nightly, doc(test(attr(feature(coverage_attribute), coverage(off)))))]
 #![doc(test(attr(deny(unused_imports, dead_code))))]
 
 pub mod asm;

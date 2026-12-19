@@ -14,12 +14,16 @@ async function main() {
     // Set in VS Code's own terminals, where it makes VS Code start as Node.
     delete process.env["ELECTRON_RUN_AS_NODE"];
 
+    // Where to write V8 coverage, when it is being collected.
+    const coverage = process.env["NODE_V8_COVERAGE"];
+
     try {
         await runTests({
             // The oldest version supported, as in `engines.vscode`.
             version: "1.91.0",
             extensionDevelopmentPath,
             extensionTestsPath,
+            extensionTestsEnv: coverage ? { NODE_V8_COVERAGE: coverage } : {},
             // A temporary profile, so settings a test changes are not kept.
             launchArgs: [examples, "--disable-extensions", "--profile-temp"],
         });

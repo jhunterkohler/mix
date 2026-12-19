@@ -1111,6 +1111,7 @@ fn cond_neg<T: Neg<Output = T>>(value: T, negate: bool) -> T {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use std::error::Error;
 

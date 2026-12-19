@@ -1,0 +1,9 @@
+{
+    "all": true,
+    "src": ["out"],
+    "include": ["out/**/*.js"],
+    "exclude": ["out/**/*.test.js", "out/test/**"],
+    "excludeAfterRemap": false,
+    "reporter": ["text", "html", "lcov"],
+    "reportsDir": "../../coverage/vscode"
+}

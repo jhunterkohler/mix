@@ -437,6 +437,7 @@ impl Decode for LocationLiteralDebugInfo {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use std::str::FromStr;
 

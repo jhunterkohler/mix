@@ -2,6 +2,8 @@
 //!
 //! This crate is internal. See the macros in `mixlib` for more.
 
+#![cfg_attr(coverage_nightly, feature(coverage_attribute))]
+
 use proc_macro::TokenStream;
 use quote::quote;
 use syn::parse_macro_input;

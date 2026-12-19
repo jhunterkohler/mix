@@ -67,3 +67,6 @@ configuration.
 
 On Linux they need a display (use `xvfb-run -a` without one) and VS Code's system libraries, such as
 `libnss3` and `libasound2`.
+
+For test coverage, run `make coverage-vscode` from the repository root (see the
+[Readme](../../Readme.md#test-coverage)).

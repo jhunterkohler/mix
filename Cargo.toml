@@ -9,6 +9,10 @@ members = [
     "mixlib-macros",
 ]
 
+[workspace.lints.rust]
+# Set by cargo-llvm-cov, to leave test code out of coverage.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(coverage,coverage_nightly)'] }
+
 [workspace.lints.clippy]
 # Groups need a lower priority for the individual lints to override them.
 pedantic = { level = "warn", priority = -1 } # Or use "deny" to treat them as errors

@@ -5,15 +5,17 @@ VSCODE_DIR := editors/vscode
 
 .PHONY: \
 	clean \
+	coverage \
 	install-tools \
 	test \
-	coverage \
-	coverage-html
+	coverage-rust \
+	coverage-vscode
 
 # Remove build output, packages and downloaded dependencies.
 clean:
 	$(CARGO) clean
 	rm -rf \
+		coverage \
 		$(VSCODE_DIR)/node_modules \
 		$(VSCODE_DIR)/out \
 		$(VSCODE_DIR)/dist \
@@ -23,18 +25,21 @@ clean:
 
 # Install project tools.
 install-tools:
-	$(CARGO) install cargo-llvm-cov
-	$(RUSTUP) component add llvm-tools-preview
+	$(CARGO) install cargo-llvm-cov --locked
+	$(RUSTUP) toolchain install nightly --component llvm-tools-preview
 
 # Run tests.
 test:
 	$(CARGO) test --all-features --workspace
 
-# Run tests with coverage, print summary to terminal.
+# Report all test coverage in coverage/.
 coverage:
-	$(CARGO) llvm-cov --all-features --workspace
+	scripts/coverage.sh all
 
-# Run tests with coverage, open HTML summary.
-coverage-html:
-	$(CARGO) llvm-cov --all-features --workspace --html
-	$(CARGO) llvm-cov report --html --open
+# Report Rust test coverage, including doc tests, in coverage/rust/.
+coverage-rust:
+	scripts/coverage.sh rust
+
+# Report extension test coverage in coverage/vscode/.
+coverage-vscode:
+	scripts/coverage.sh vscode

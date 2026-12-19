@@ -320,6 +320,7 @@ pub fn flatten_outline(
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     use crate::document::parse::DocumentParse;
