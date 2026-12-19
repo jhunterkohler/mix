@@ -33,6 +33,3 @@ updates:
       # Must match the Node version that VS Code runs extensions on.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
-      # Mocha 12 cannot be loaded by the Node in the oldest supported VS Code.
-      - dependency-name: "mocha"
-        update-types: ["version-update:semver-major"]

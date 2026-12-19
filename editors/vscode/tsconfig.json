@@ -1,9 +1,9 @@
 {
     "compilerOptions": {
-        // VS Code 1.91, the oldest supported, runs extensions on Node 20.
+        // VS Code 1.151, the oldest supported, runs extensions on Node 24.
         "module": "node20",
-        "target": "ES2023",
-        "lib": ["ES2023"],
+        "target": "ES2024",
+        "lib": ["ES2024"],
         "types": ["node"],
 
         "rootDir": "src",

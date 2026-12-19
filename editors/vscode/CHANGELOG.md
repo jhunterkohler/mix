@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The extension now ships with the language server for its platform.
+- VS Code 1.151 or later is required.
 
 ### Fixed
 

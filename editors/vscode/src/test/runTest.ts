@@ -20,7 +20,7 @@ async function main() {
     try {
         await runTests({
             // The oldest version supported, as in `engines.vscode`.
-            version: "1.91.0",
+            version: "1.151.0",
             extensionDevelopmentPath,
             extensionTestsPath,
             extensionTestsEnv: coverage ? { NODE_V8_COVERAGE: coverage } : {},

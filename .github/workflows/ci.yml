@@ -114,7 +114,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: editors/vscode/package-lock.json
       - run: npm ci
@@ -180,7 +180,7 @@ jobs:
           key: ${{ matrix.target }}
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: editors/vscode/package-lock.json
       # The Alpine builds use the same binaries as the other Linux builds.
@@ -208,7 +208,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: editors/vscode/package-lock.json
       - run: npm ci
