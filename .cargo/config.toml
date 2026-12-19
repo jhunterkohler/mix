@@ -1,0 +1,6 @@
+# Link the C runtime statically on Windows, so that the packaged language server
+# does not need the Visual C++ redistributable. A `RUSTFLAGS` environment
+# variable replaces these flags.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
+

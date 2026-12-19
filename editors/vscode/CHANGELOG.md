@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`language-mixal.codeLens.enable`), both off by default.
 - Language features in unsaved (untitled) MIXAL documents.
 
+### Changed
+
+- The extension now ships with the language server for its platform.
+
 ### Fixed
 
 - The language server path, arguments and environment settings are now used.

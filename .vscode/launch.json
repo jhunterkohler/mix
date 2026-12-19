@@ -2,17 +2,34 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "Extension",
+            // Runs the extension against the debug build of mixls and opens the
+            // top-level examples folder, which has valid and deliberately
+            // broken programs to try each language feature on.
+            "name": "Extension (debug)",
             "type": "extensionHost",
             "request": "launch",
             "args": [
                 "--extensionDevelopmentPath=${workspaceFolder}/editors/vscode",
-                "${workspaceFolder}/editors/vscode/examples"
+                "--disable-extensions",
+                "${workspaceFolder}/examples"
             ],
-            "outFiles": [
-                "${workspaceFolder}/editors/vscode/out/**/*.(m|c|)js"
+            "outFiles": ["${workspaceFolder}/editors/vscode/out/**/*.js"],
+            "preLaunchTask": "build extension and server"
+        },
+        {
+            // The same, with the server built in release mode and bundled into
+            // the extension as it is when packaged.
+            "name": "Extension (release)",
+            "type": "extensionHost",
+            "request": "launch",
+            "args": [
+                "--extensionDevelopmentPath=${workspaceFolder}/editors/vscode",
+                "--disable-extensions",
+                "${workspaceFolder}/examples"
             ],
-            "preLaunchTask": "npm: compile - editors/vscode"
+            "outFiles": ["${workspaceFolder}/editors/vscode/out/**/*.js"],
+            "env": { "MIXLS_USE_BUNDLED": "1" },
+            "preLaunchTask": "bundle release server"
         }
     ]
 }

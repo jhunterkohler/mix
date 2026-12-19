@@ -112,8 +112,9 @@
     },
     "publisher": "jhunterkohler",
     "devDependencies": {
-        "@types/node": "^26.1.2",
-        "@types/vscode": "^1.125.0",
+        "@types/node": "^20.19.0",
+        "@types/vscode": "~1.91.0",
+        "@vscode/vsce": "^4.1.1",
         "prettier": "^3.9.6",
         "typescript": "^5.9.3"
     },
@@ -122,8 +123,9 @@
         "vscode:prepublish": "npm run compile",
         "compile": "tsc -p ./",
         "watch": "tsc -watch -p ./",
-        "pretest": "npm run compile",
-        "test": "vscode-test"
+        "bundle-server": "node scripts/bundle-server.mjs",
+        "package": "node scripts/package.mjs",
+        "test:unit": "npm run compile && node --test \"out/*.test.js\""
     },
     "activationEvents": [
         "onLanguage:mixal",

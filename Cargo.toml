@@ -31,3 +31,7 @@ enum_glob_use = "allow"
 cast_lossless = "allow"
 suspicious_arithmetic_impl = "allow"
 format_push_string = "allow"
+
+[profile.release]
+lto = true
+strip = true

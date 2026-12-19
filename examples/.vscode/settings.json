@@ -1,0 +1,7 @@
+{
+    // Turn on the optional features so they can be tried on the examples.
+    "language-mixal.inlayHints.address": true,
+    "language-mixal.inlayHints.word": true,
+    "language-mixal.inlayHints.symbolValues": true,
+    "language-mixal.codeLens.enable": true
+}

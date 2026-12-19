@@ -1,10 +1,15 @@
 .vscode/**
 .vscode-test/**
 .gitignore
+.prettierrc
 src/**
+scripts/**
 .yarnrc
 vsc-extension-quickstart.md
 **/tsconfig.json
 **/*.map
 **/*.ts
 **/.vscode-test.*
+out/**/*.test.js
+package-lock.json
+DEVELOPING.md
