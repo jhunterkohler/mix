@@ -53,3 +53,17 @@ executable permission.
 
 `npm run test:unit` compiles the extension and runs the unit tests (how the server is found).
 The server's own tests are `cargo test -p mixls`.
+
+The integration tests in `src/test/` run the extension and the debug server inside VS Code, started
+by `src/test/runTest.ts`. VS Code is downloaded into `.vscode-test/` on the first run:
+
+```sh
+cargo build -p mixls
+npm test
+```
+
+To debug them, build the extension and server, then start the **Extension Tests** launch
+configuration.
+
+On Linux they need a display (use `xvfb-run -a` without one) and VS Code's system libraries, such as
+`libnss3` and `libasound2`.

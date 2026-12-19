@@ -131,9 +131,13 @@
     },
     "publisher": "jhunterkohler",
     "devDependencies": {
+        "@types/mocha": "^10.0.10",
         "@types/node": "^20.19.0",
         "@types/vscode": "~1.91.0",
+        "@vscode/test-electron": "^2.5.2",
         "@vscode/vsce": "^4.1.1",
+        "glob": "^15.0.9",
+        "mocha": "^11.8.0",
         "prettier": "^3.9.6",
         "typescript": "^5.9.3"
     },
@@ -144,7 +148,9 @@
         "watch": "tsc -watch -p ./",
         "bundle-server": "node scripts/bundle-server.mjs",
         "package": "node scripts/package.mjs",
-        "test:unit": "npm run compile && node --test \"out/*.test.js\""
+        "test:unit": "npm run compile && node --test \"out/*.test.js\"",
+        "pretest": "npm run compile",
+        "test": "node ./out/test/runTest.js"
     },
     "dependencies": {
         "vscode-languageclient": "^10.1.0"

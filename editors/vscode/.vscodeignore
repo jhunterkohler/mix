@@ -11,5 +11,6 @@ vsc-extension-quickstart.md
 **/*.ts
 **/.vscode-test.*
 out/**/*.test.js
+out/test/**
 package-lock.json
 DEVELOPING.md
