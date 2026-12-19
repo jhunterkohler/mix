@@ -6,18 +6,28 @@ on:
   pull_request:
     branches: [master]
 
+# `RUSTFLAGS` is set per job rather than here: when set, even to nothing, it
+# replaces the flags in `.cargo/config.toml`, which release builds need.
 env:
   CARGO_TERM_COLOR: always
-  RUSTFLAGS: -D warnings
+
+permissions:
+  contents: read
+
+# A newer push to a pull request replaces its run. Runs on `master` all finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   fmt:
-    name: rustfmt
+    name: fmt
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: stable
           components: rustfmt
       - run: cargo fmt --all --check
 
@@ -26,34 +36,157 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: stable
           components: clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
   test:
-    name: test (${{ matrix.os }})
+    name: test (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            # Repeated from `.cargo/config.toml`, which `RUSTFLAGS` replaces.
+            rustflags: -C target-feature=+crt-static
+    env:
+      RUSTFLAGS: -D warnings ${{ matrix.rustflags }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo test --workspace --all-features
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.target }}
+      - run: cargo test --workspace --all-features --target ${{ matrix.target }}
+
+  wasi:
+    name: test (mixlib, wasm32-wasip1)
+    runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: -D warnings
+      # Runs each test binary under Wasmtime.
+      CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          targets: wasm32-wasip1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: bytecodealliance/actions/wasmtime/setup@9152e710e9f7182e4c29ad218e4f335a7b203613 # v1.1.3
+      - run: cargo test -p mixlib --all-features --target wasm32-wasip1
 
   miri:
     name: miri (mixlib)
     runs-on: ubuntu-latest
-    env:
-      RUSTFLAGS: ""
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@nightly
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: nightly
           components: miri
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo miri test -p mixlib
+
+  vscode:
+    name: vscode
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: editors/vscode
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: editors/vscode/package-lock.json
+      - run: npm ci
+      - run: npx prettier --check .
+      - run: npm run test:unit
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo build --locked -p mixls
+        working-directory: .
+      # The runner has no display, so VS Code gets a virtual one.
+      - run: xvfb-run -a npm test
+
+  # Builds everything that is shipped, for each platform it is shipped on.
+  package:
+    name: package (${{ matrix.vscode }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - vscode: linux-x64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            cli: true
+          - vscode: linux-arm64
+            os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            cli: true
+          - vscode: alpine-x64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            cli: false
+          - vscode: alpine-arm64
+            os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            cli: false
+          - vscode: darwin-arm64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            cli: true
+          - vscode: darwin-x64
+            os: macos-latest
+            target: x86_64-apple-darwin
+            cli: true
+          - vscode: win32-x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            cli: true
+          - vscode: win32-arm64
+            os: windows-latest
+            target: aarch64-pc-windows-msvc
+            cli: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.target }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: editors/vscode/package-lock.json
+      # The Alpine builds use the same binaries as the other Linux builds.
+      - if: matrix.cli
+        run: cargo build --locked --release -p mixasm -p mixfmt --target ${{ matrix.target }}
+      - run: npm ci
+        working-directory: editors/vscode
+      - run: npm run package -- --target ${{ matrix.vscode }}
+        working-directory: editors/vscode
