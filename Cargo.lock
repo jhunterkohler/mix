@@ -564,6 +564,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tower-lsp-server",
+ "tower-service",
 ]
 
 [[package]]

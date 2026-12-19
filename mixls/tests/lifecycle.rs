@@ -144,6 +144,27 @@ async fn server_shuts_down_cleanly() {
     client.shutdown().await;
 }
 
+/// A client that makes the server send `client/registerCapability`.
+async fn awaiting_registration() -> TestClient {
+    let mut client = TestClient::initialized(
+        json!({ "workspace": { "didChangeConfiguration": { "dynamicRegistration": true } } }),
+        Value::Null,
+    )
+    .await;
+    client.leave_unanswered("client/registerCapability").await;
+    client
+}
+
+#[tokio::test]
+async fn server_stops_when_the_client_disconnects_without_answering() {
+    awaiting_registration().await.disconnect().await;
+}
+
+#[tokio::test]
+async fn server_stops_on_exit_while_awaiting_an_answer() {
+    awaiting_registration().await.exit().await;
+}
+
 #[tokio::test]
 async fn document_symbols_include_each_symbols_value() {
     let mut client = TestClient::initialized(

@@ -202,6 +202,23 @@ impl TestClient {
         }
     }
 
+    /// Waits until the server sends a request with `method`, and leaves it unanswered.
+    pub async fn leave_unanswered(&mut self, method: &str) {
+        while self.read_message().await["method"] != method {}
+    }
+
+    /// Closes the server's input, as when the client goes away, and waits for it to stop.
+    pub async fn disconnect(mut self) {
+        self.write.shutdown().await.expect("close the server's input");
+        timeout(TIMEOUT, self.server).await.expect("server stops").expect("server task");
+    }
+
+    /// Sends `exit` while keeping the server's input open, and waits for it to stop.
+    pub async fn exit(mut self) {
+        self.notify("exit", Value::Null).await;
+        timeout(TIMEOUT, self.server).await.expect("server stops").expect("server task");
+    }
+
     /// Opens a document with the default language id.
     pub async fn open(&mut self, uri: &str, version: i32, text: &str) {
         self.open_as(uri, "mixal", version, text).await;

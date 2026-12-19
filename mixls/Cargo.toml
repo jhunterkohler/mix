@@ -12,6 +12,7 @@ description = "MIX language server"
 [dependencies]
 tokio = { version = "1.54.2", features = ["full"] }
 tower-lsp-server = "0.23.0"
+tower-service = "0.3.3"
 mixlib = { version = ">=0.6,<1", path = "../mixlib" }
 line-index = "0.1.2"
 dashmap = "6.2.1"
