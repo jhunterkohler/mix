@@ -214,7 +214,7 @@ jobs:
       - run: npm ci
         working-directory: editors/vscode
       - run: make coverage
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: coverage
           path: coverage/
