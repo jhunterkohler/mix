@@ -6,10 +6,28 @@
     "engines": {
         "vscode": "^1.91.0"
     },
+    "capabilities": {
+        "untrustedWorkspaces": {
+            "supported": "limited",
+            "description": "The language server settings are ignored until the workspace is trusted.",
+            "restrictedConfigurations": [
+                "language-mixal.server.path",
+                "language-mixal.server.args",
+                "language-mixal.server.env"
+            ]
+        }
+    },
     "categories": [
         "Programming Languages"
     ],
     "contributes": {
+        "commands": [
+            {
+                "command": "language-mixal.restartServer",
+                "title": "Restart Server",
+                "category": "MIXAL"
+            }
+        ],
         "languages": [
             {
                 "id": "mixal",
@@ -98,7 +116,7 @@
                             "messages",
                             "verbose"
                         ],
-                        "default": "verbose",
+                        "default": "off",
                         "markdownDescription": "Traces the communication between VS Code and the language server."
                     }
                 }
@@ -108,7 +126,8 @@
     "icon": "./logo.png",
     "repository": {
         "type": "git",
-        "url": "https://github.com/jhunterkohler/mix"
+        "url": "https://github.com/jhunterkohler/mix",
+        "directory": "editors/vscode"
     },
     "publisher": "jhunterkohler",
     "devDependencies": {
@@ -127,10 +146,6 @@
         "package": "node scripts/package.mjs",
         "test:unit": "npm run compile && node --test \"out/*.test.js\""
     },
-    "activationEvents": [
-        "onLanguage:mixal",
-        "onStartupFinished"
-    ],
     "dependencies": {
         "vscode-languageclient": "^10.1.0"
     }

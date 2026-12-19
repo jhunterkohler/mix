@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Optional inlay hints (`language-mixal.inlayHints.*`) and reference count code lenses
   (`language-mixal.codeLens.enable`), both off by default.
 - Language features in unsaved (untitled) MIXAL documents.
+- A **MIXAL: Restart Server** command, and a log of which server binary is run.
 
 ### Changed
 

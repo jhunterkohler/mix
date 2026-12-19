@@ -1,5 +1,12 @@
 import * as fs from "node:fs";
-import { ExtensionContext, ExtensionMode, window, workspace } from "vscode";
+import {
+    commands,
+    ExtensionContext,
+    ExtensionMode,
+    LogOutputChannel,
+    window,
+    workspace,
+} from "vscode";
 import {
     LanguageClient,
     LanguageClientOptions,
@@ -10,8 +17,52 @@ import { findServer } from "./server";
 const SECTION = "language-mixal";
 
 let client: LanguageClient | undefined;
+let output: LogOutputChannel;
+/** The last queued restart, so that restarts never overlap. */
+let restarting: Promise<void> = Promise.resolve();
 
 export async function activate(ctx: ExtensionContext) {
+    output = window.createOutputChannel("MIXAL Language Server", { log: true });
+    ctx.subscriptions.push(
+        output,
+        commands.registerCommand(`${SECTION}.restartServer`, () => restart(ctx))
+    );
+
+    await restart(ctx);
+}
+
+export async function deactivate() {
+    await restarting;
+    await stop();
+}
+
+/** Stops the server if it is running, then starts it with current settings. */
+function restart(ctx: ExtensionContext): Promise<void> {
+    restarting = restarting
+        .then(async () => {
+            await stop();
+            await start(ctx);
+        })
+        .catch((error: unknown) => {
+            output.error(`The language server failed to start: ${error}`);
+        });
+
+    return restarting;
+}
+
+async function stop() {
+    const stopping = client;
+    client = undefined;
+
+    try {
+        await stopping?.dispose();
+    } catch (error) {
+        // A server that never started cannot be stopped.
+        output.warn(`Stopping the language server failed: ${error}`);
+    }
+}
+
+async function start(ctx: ExtensionContext) {
     const config = workspace.getConfiguration(SECTION);
     const server = findServer({
         configured: config.get<string | null>("server.path"),
@@ -24,6 +75,7 @@ export async function activate(ctx: ExtensionContext) {
     });
 
     if (!server) {
+        output.error("The language server was not found.");
         window.showErrorMessage(
             "The MIXAL language server was not found. Set " +
                 "`language-mixal.server.path`, or, when working on the " +
@@ -31,6 +83,8 @@ export async function activate(ctx: ExtensionContext) {
         );
         return;
     }
+
+    output.info(`Starting ${server.command} (from ${server.source}).`);
 
     if (server.source === "bundled" && process.platform !== "win32") {
         // Packaging can lose the executable bit.
@@ -62,6 +116,7 @@ export async function activate(ctx: ExtensionContext) {
         // whenever they change.
         synchronize: { configurationSection: SECTION },
         initializationOptions: workspace.getConfiguration().get(SECTION),
+        outputChannel: output,
     };
 
     client = new LanguageClient(
@@ -73,8 +128,4 @@ export async function activate(ctx: ExtensionContext) {
     );
 
     await client.start();
-}
-
-export async function deactivate() {
-    await client?.stop();
 }
