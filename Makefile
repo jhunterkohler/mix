@@ -1,6 +1,7 @@
 SHELL := bash
 CARGO := cargo
 RUSTUP := rustup
+VSCODE_DIR := editors/vscode
 
 .PHONY: \
 	clean \
@@ -9,10 +10,16 @@ RUSTUP := rustup
 	coverage \
 	coverage-html
 
-# Clean project.
+# Remove build output, packages and downloaded dependencies.
 clean:
 	$(CARGO) clean
-	$(CARGO)
+	rm -rf \
+		$(VSCODE_DIR)/node_modules \
+		$(VSCODE_DIR)/out \
+		$(VSCODE_DIR)/dist \
+		$(VSCODE_DIR)/server \
+		$(VSCODE_DIR)/.vscode-test \
+		$(VSCODE_DIR)/*.vsix
 
 # Install project tools.
 install-tools:
