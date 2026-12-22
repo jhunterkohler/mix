@@ -69,6 +69,8 @@ fn assemble_primes_to_default_output() {
 
     assert_eq!(program.entry_point(), MemoryAddress::try_from(3000).unwrap());
     assert_ne!(program.sections().len(), 0);
+    assert!(program.matches_source(PRIMES));
+    assert!(fs::read(ws.path("primes.mix")).unwrap().starts_with(b"MIXB\x01"));
 }
 
 #[test]

@@ -22,7 +22,7 @@ use crate::word;
 
 use super::{
     AlfStringDebugInfo, ConstantDebugInfo, LiteralConstantDebugInfo, LocationLiteralDebugInfo,
-    Program, ProgramDebugInfo, ProgramSection, SourceMapEntry, SymbolDebugInfo,
+    Program, ProgramDebugInfo, ProgramSection, SourceMapEntry, SourceMapKind, SymbolDebugInfo,
 };
 
 /// Enum storing the type of an error that can arise during assembly.
@@ -333,7 +333,7 @@ struct Assembler<'a> {
     /// The source file path if given.
     source_path: Option<PathBuf>,
     /// A map between memory addresses and source lines
-    source_map: FxHashMap<MemoryAddress, Span>,
+    source_map: FxHashMap<MemoryAddress, (Span, SourceMapKind)>,
     /// Assembled sections.
     sections: Vec<ProgramSection>,
     /// If this is `None`, then `END` has not yet been seen.
@@ -435,7 +435,7 @@ fn device_warning(inst: Instruction, unindexed: bool) -> Option<AssemblyWarningK
 }
 
 /// Hash source code for assembly.
-fn hash_source(src: &str) -> u64 {
+pub(super) fn hash_source(src: &str) -> u64 {
     // Using one time randomly generated keys since security is not a concern. We must use a
     // non-standard package, here `siphasher`, since `std::hash::DefaultHasher` makes no guarantees
     // about consistency of outputs across releases.
@@ -752,11 +752,11 @@ impl<'a> Assembler<'a> {
             let source_map = self
                 .source_map
                 .into_iter()
-                .map(|(address, line_span)| {
+                .map(|(address, (line_span, kind))| {
                     let start = line_span.start.try_into().unwrap();
                     let line_no = line_index.line_col(start).line as usize;
 
-                    SourceMapEntry { address, line_no, line_span }
+                    SourceMapEntry { address, line_no, line_span, kind }
                 })
                 .collect();
 
@@ -824,7 +824,7 @@ impl<'a> Assembler<'a> {
             self.err_invalid_field(moa, field.into());
         }
 
-        if let Ok(data_info) = self.push_data(line, raw_inst) {
+        if let Ok(data_info) = self.push_data(line, raw_inst, SourceMapKind::Instruction) {
             self.instructions.push(InstructionSpans {
                 pos: data_info.pos,
                 address: moa.a_part().span(),
@@ -879,7 +879,7 @@ impl<'a> Assembler<'a> {
         // Must define symbol after evaluation, but before location counter is changed.
         self.maybe_define_symbol(line.loc(), self.location_counter.into());
 
-        if let Ok(data_info) = self.push_data(line, value) {
+        if let Ok(data_info) = self.push_data(line, value, SourceMapKind::Data) {
             self.constants.push(ConstantDebugInfo {
                 definition: w_value.span(),
                 address: data_info.address,
@@ -895,7 +895,7 @@ impl<'a> Assembler<'a> {
         let bytes = alf_string.chars().map(Byte::from);
         let value = Word::from_sign_bytes(Sign::Plus, bytes);
 
-        if let Ok(data_info) = self.push_data(line, value) {
+        if let Ok(data_info) = self.push_data(line, value, SourceMapKind::Data) {
             self.strings.push(AlfStringDebugInfo {
                 definition: alf_string.span(),
                 address: data_info.address,
@@ -992,7 +992,8 @@ impl<'a> Assembler<'a> {
     fn insert_future_refs(&mut self, line: &Line) -> Result<(), ()> {
         for (symbol, inserts) in mem::take(&mut self.future_ref_inserts) {
             // Symbol gets address of a zero word pushed to data.
-            let value = self.push_data(line, Word::default())?.address.into();
+            let value =
+                self.push_data(line, Word::default(), SourceMapKind::Generated)?.address.into();
             let mut references = Vec::with_capacity(inserts.len());
 
             for insert in inserts {
@@ -1010,7 +1011,7 @@ impl<'a> Assembler<'a> {
 
     fn insert_literal_constants(&mut self, line: &Line) -> Result<(), ()> {
         for insert in mem::take(&mut self.literal_constant_inserts) {
-            let address = self.push_data(line, insert.value)?.address;
+            let address = self.push_data(line, insert.value, SourceMapKind::Generated)?.address;
             let debug_info = LiteralConstantDebugInfo {
                 definition: insert.definition,
                 value: insert.value,
@@ -1210,14 +1211,14 @@ impl<'a> Assembler<'a> {
 
     /// Add the value into data at the current location counter. Also stores source map info and
     /// increments location.
-    fn push_data(&mut self, line: &Line, value: Word) -> Result<DataInfo, ()> {
+    fn push_data(&mut self, line: &Line, value: Word, kind: SourceMapKind) -> Result<DataInfo, ()> {
         let address = MemoryAddress::try_from(self.location_counter)
             .map_err(|_| self.err_location_is_invalid_address(line))?;
 
         match self.source_map.entry(address) {
-            Entry::Vacant(vacant) => vacant.insert(line.span()),
+            Entry::Vacant(vacant) => vacant.insert((line.span(), kind)),
             Entry::Occupied(occupied) => {
-                let first_write = *occupied.get();
+                let (first_write, _) = *occupied.get();
                 self.err_multiple_data_at_address(line, address, first_write);
                 return Err(());
             }
