@@ -396,6 +396,11 @@ impl AssemblyWarning {
         let span = self.span();
 
         match self.kind() {
+            AssemblyWarningKind::ImplicitSymbol { symbol: symbol @ Symbol::Local(_) } => {
+                Explanation::new("implicit-symbol", format!("`{symbol}F` has no later `{symbol}H`"))
+                    .primary(span, "a word holding zero is added for it at `END`")
+                    .help(format!("add a `{symbol}H` label after this line"))
+            }
             AssemblyWarningKind::ImplicitSymbol { symbol } => {
                 Explanation::new("implicit-symbol", format!("symbol `{symbol}` is never defined"))
                     .primary(span, "a word holding zero is added for it at `END`")
@@ -425,6 +430,12 @@ impl AssemblyWarning {
             AssemblyWarningKind::AddressOutOfMemory { address } => Explanation::new(
                 "address-out-of-memory",
                 format!("address {address} is outside memory"),
+            )
+            .primary(span, "this instruction cannot run")
+            .help("memory addresses are 0 through 3999"),
+            AssemblyWarningKind::BlockOutOfMemory { address, words } => Explanation::new(
+                "address-out-of-memory",
+                format!("{words} words from address {address} run past the end of memory"),
             )
             .primary(span, "this instruction cannot run")
             .help("memory addresses are 0 through 3999"),
@@ -688,5 +699,15 @@ mod tests {
 
         // Every kind reached by the sources above has its own code.
         assert!(distinct.len() >= 20, "{distinct:?}");
+    }
+
+    #[test]
+    fn a_missing_local_symbol_is_named_as_it_is_written() {
+        let src = "3H NOP\n JMP 3F\n END 0\n";
+        let ast = Ast::from_str(src).unwrap();
+        let explanation = assemble(&ast, src, None).warnings[0].explain(src);
+
+        assert_eq!(explanation.title, "`3F` has no later `3H`");
+        assert!(has_note(&explanation, NoteKind::Help, "add a `3H` label"));
     }
 }

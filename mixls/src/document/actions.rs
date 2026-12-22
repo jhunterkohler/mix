@@ -1,11 +1,11 @@
 //! Quick fixes and refactorings.
 //!
-//! Actions are computed from the document's own errors and symbols, not from the diagnostics the
+//! Actions are computed from the document's own errors and warnings, not from the diagnostics the
 //! client sends, so they stay correct if the client's copy is stale.
 
 use std::collections::HashMap;
 
-use mixlib::asm::{self, AssemblyErrorKind, Op, PseudoOp};
+use mixlib::asm::{self, AssemblyErrorKind, AssemblyWarningKind, Op, PseudoOp};
 use mixlib::ast::{self, ParseErrorKind};
 use mixlib::source::Span;
 use mixlib::symbol::Symbol;
@@ -13,7 +13,6 @@ use tower_lsp_server::ls_types as lsp;
 
 use crate::document::offsets::DocumentOffsets;
 use crate::document::parse::DocumentParse;
-use crate::document::symbols::SymbolDb;
 
 /// The most single-character edits between a misspelling and a suggestion.
 const MAX_SUGGESTION_DISTANCE: usize = 2;
@@ -25,7 +24,7 @@ pub struct ActionContext<'a> {
     pub offsets: &'a DocumentOffsets,
     pub parse: &'a DocumentParse,
     pub assembly_errors: &'a [asm::AssemblyError],
-    pub symbols: &'a SymbolDb,
+    pub assembly_warnings: &'a [asm::AssemblyWarning],
 }
 
 /// The number of single-character insertions, deletions and substitutions between `a` and `b`.
@@ -259,44 +258,32 @@ impl ActionContext<'_> {
     }
 
     fn remove_unused_symbols(&self, request: lsp::Range, actions: &mut Vec<lsp::CodeAction>) {
-        for entry in self.symbols.symbol_entries() {
-            if !matches!(entry.symbol(), Symbol::NonLocal(_))
-                || !entry.references().all(crate::document::symbols::SymbolRef::is_definition)
-            {
+        // The warnings decide what is unused, so the fixes always match the hints.
+        for warning in self.assembly_warnings {
+            let AssemblyWarningKind::UnusedSymbol { name } = warning.kind() else { continue };
+            let span = warning.span();
+
+            if !self.overlaps(request, span) {
                 continue;
             }
 
-            for def in entry.definitions() {
-                let selection = def.selection_range();
+            let Some(line) = self
+                .parse
+                .ast()
+                .lines()
+                .iter()
+                .find(|line| line.loc().is_some_and(|loc| loc.span() == span))
+            else {
+                continue;
+            };
 
-                if !(selection.start <= request.end && request.start <= selection.end) {
-                    continue;
-                }
+            let edit = if matches!(line.op_address().kind(), ast::OpAddressKind::Equ(_)) {
+                self.replace(self.line_with_break(span.start), "")
+            } else {
+                self.replace(span, " ".repeat(self.text_of(span).chars().count()))
+            };
 
-                let Some(span) = self.offsets.range_to_span(selection) else { continue };
-                let Some(line) = self
-                    .parse
-                    .ast()
-                    .lines()
-                    .iter()
-                    .find(|line| line.loc().is_some_and(|loc| loc.span() == span))
-                else {
-                    continue;
-                };
-
-                // Removing the label of an `EQU` leaves nothing, so the whole line goes.
-                let edit = if matches!(line.op_address().kind(), ast::OpAddressKind::Equ(_)) {
-                    self.replace(self.line_with_break(span.start), "")
-                } else {
-                    self.replace(span, " ".repeat(self.text_of(span).chars().count()))
-                };
-
-                actions.push(self.action(
-                    format!("Remove unused symbol `{}`", entry.name()),
-                    vec![edit],
-                    false,
-                ));
-            }
+            actions.push(self.action(format!("Remove unused symbol `{name}`"), vec![edit], false));
         }
     }
 }

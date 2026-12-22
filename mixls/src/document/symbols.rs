@@ -52,7 +52,6 @@ impl SymbolRef {
 
 #[derive(Clone, Debug)]
 pub struct SymbolDbEntry {
-    name: String,
     symbol: Symbol,
     value: Option<Word>,
     definitions: Vec<SymbolDef>,
@@ -60,10 +59,6 @@ pub struct SymbolDbEntry {
 }
 
 impl SymbolDbEntry {
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
     pub fn symbol(&self) -> Symbol {
         self.symbol
     }
@@ -163,7 +158,6 @@ impl SymbolDb {
         }
 
         self.entries.push(SymbolDbEntry {
-            name: factory_entry.name,
             symbol: factory_entry.symbol,
             value,
             references,
@@ -179,7 +173,6 @@ struct FactorySymbolDef {
 
 #[derive(Clone, Debug)]
 struct FactorySymbolEntry {
-    name: String,
     symbol: Symbol,
     definitions: Vec<FactorySymbolDef>,
     references: Vec<Span>,
@@ -248,12 +241,7 @@ impl<'a> Factory<'a> {
         }
 
         for (symbol, references) in self.future_refs {
-            let entry = FactorySymbolEntry {
-                name: name_undefined_symbol(symbol),
-                symbol,
-                definitions: vec![],
-                references,
-            };
+            let entry = FactorySymbolEntry { symbol, definitions: vec![], references };
 
             dest.add_entry(self.offsets, self.assemble, entry);
         }
@@ -303,7 +291,6 @@ impl<'a> Factory<'a> {
         let make_definition = || FactorySymbolDef { selection_span: loc.span() };
 
         let mut make_entry = || FactorySymbolEntry {
-            name: name_symbol(self.offsets, loc.span(), symbol),
             symbol,
             definitions: vec![make_definition()],
             references: forward
@@ -393,7 +380,6 @@ impl<'a> Factory<'a> {
                 }
                 Entry::Vacant(vacant) => {
                     vacant.insert(FactorySymbolEntry {
-                        name: name_symbol(self.offsets, atomic.span(), symbol),
                         symbol,
                         definitions: Vec::new(),
                         references: vec![atomic.span()],
@@ -408,23 +394,6 @@ impl<'a> Factory<'a> {
             self.on_expr(expr);
             self.on_f_part(f_part);
         }
-    }
-}
-
-fn name_symbol(offsets: &DocumentOffsets, span: Span, symbol: Symbol) -> String {
-    match symbol {
-        Symbol::Local(index) => {
-            let lineno = offsets.offset_to_lineno(span.start).unwrap_or(0);
-            format!("Local {index} (Line {lineno})")
-        }
-        Symbol::NonLocal(name) => name.to_string(),
-    }
-}
-
-fn name_undefined_symbol(symbol: Symbol) -> String {
-    match symbol {
-        Symbol::Local(index) => format!("Local {index} (Undefined)"),
-        Symbol::NonLocal(name) => format!("{name} (Undefined)"),
     }
 }
 
@@ -448,7 +417,7 @@ mod tests {
         let entry = db.symbol_entry_at(6).unwrap();
 
         assert_eq!(db.symbol_entries().count(), 1);
-        assert_eq!(entry.name(), "L");
+        assert_eq!(entry.symbol().to_string(), "L");
         assert_eq!(entry.definitions().count(), 1);
         assert_eq!(entry.references().count(), 2);
         assert!(!db.reference_at(6).unwrap().is_definition());
@@ -468,7 +437,7 @@ mod tests {
         let db = symbol_db("X EQU 7\n ORIG 100\nY NOP\n END Y\n");
         let value_of = |name: &str| {
             db.symbol_entries()
-                .find(|entry| entry.name() == name)
+                .find(|entry| entry.symbol().to_string() == name)
                 .and_then(super::SymbolDbEntry::value)
         };
 
@@ -479,7 +448,7 @@ mod tests {
     #[test]
     fn symbol_db_has_no_value_for_undefined_symbols_in_broken_programs() {
         let db = symbol_db("X EQU 7\nX EQU 8\n END 0\n");
-        let x = db.symbol_entries().find(|entry| entry.name() == "X").unwrap();
+        let x = db.symbol_entries().find(|entry| entry.symbol().to_string() == "X").unwrap();
 
         // Multiply defined and the program does not assemble.
         assert_eq!(x.value(), None);

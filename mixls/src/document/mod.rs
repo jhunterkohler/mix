@@ -275,7 +275,7 @@ impl Document {
             offsets: &self.offsets,
             parse: self.get_or_init_parse().await,
             assembly_errors: assemble.kind().err().unwrap_or_default(),
-            symbols: self.get_or_init_symbol_db().await,
+            assembly_warnings: assemble.warnings(),
         }
         .actions(range)
     }

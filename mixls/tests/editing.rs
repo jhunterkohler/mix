@@ -348,3 +348,20 @@ async fn a_position_inside_a_character_is_answered() {
         assert_eq!(inside, before, "{method}");
     }
 }
+
+#[tokio::test]
+async fn unused_symbol_fixes_agree_with_the_hints() {
+    // Only the first `A` is kept, and lines after `END` leave usage unknown.
+    for (text, line, expected) in
+        [("X EQU 1\n END 0\n NOP\n", 0, 0), ("A EQU 1\nA EQU 2\n END 0\n", 1, 0)]
+    {
+        let mut client = open(text, Value::Null).await;
+        let found = actions(&mut client, range(line, 0, line, 1)).await;
+        let removals = found
+            .iter()
+            .filter(|action| action["title"].as_str().unwrap().starts_with("Remove unused"))
+            .count();
+
+        assert_eq!(removals, expected, "{text}");
+    }
+}

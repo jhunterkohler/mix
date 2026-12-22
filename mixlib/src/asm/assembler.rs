@@ -13,6 +13,7 @@ use crate::ast::{
     APart, APartKind, AlfString, Ast, AtomicExpr, AtomicExprKind, Expr, ExprBinOp, FPart,
     FPartKind, IPart, IPartKind, Line, Loc, MixOpAddress, OpAddressKind, WValue,
 };
+use crate::dev::DeviceUnit;
 use crate::mem::MemoryAddress;
 use crate::num::{Byte, FieldSpec, LocationCounter, Short, Sign, Word};
 use crate::source::Span;
@@ -191,6 +192,14 @@ pub enum AssemblyWarningKind {
         /// The address of the instruction.
         address: i16,
     },
+    /// `MOVE`, `IN` or `OUT` starts inside memory but its block runs past the end.
+    #[error("{words} words from address {address} run past the end of memory")]
+    BlockOutOfMemory {
+        /// The first address of the block.
+        address: i16,
+        /// The length of the block.
+        words: usize,
+    },
     /// A shift instruction has an unindexed negative count.
     #[error("shift count {count} is negative")]
     NegativeShift {
@@ -347,6 +356,17 @@ fn uses_memory(opcode: OpCode) -> bool {
             | OpCode::Modify6
             | OpCode::ModifyX
     )
+}
+
+/// The number of words an instruction accesses, starting at its address.
+fn block_len(opcode: OpCode, field: Byte) -> usize {
+    match opcode {
+        OpCode::Move => field.to_u8().into(),
+        OpCode::In | OpCode::Out => {
+            DeviceUnit::from_byte(field).map_or(1, |unit| unit.kind().block_size())
+        }
+        _ => 1,
+    }
 }
 
 /// Hash source code for assembly.
@@ -526,7 +546,10 @@ impl<'a> Assembler<'a> {
     /// One time assemble given the `Assembler`'s configuration.
     fn assemble(mut self) -> Assembly {
         let outcome = self.assemble_lines();
-        self.warn_unusable_addresses();
+        // After an error, addresses may be computed from placeholders.
+        if outcome.is_some() {
+            self.warn_unusable_addresses();
+        }
 
         // After an error, words that belong in memory may be missing.
         if let Some(entry_point) = outcome
@@ -603,6 +626,15 @@ impl<'a> Assembler<'a> {
                 opcode if uses_memory(opcode) && !(0..4000).contains(&address) => {
                     AssemblyWarningKind::AddressOutOfMemory { address }
                 }
+                opcode if uses_memory(opcode) => {
+                    let words = block_len(opcode, inst.field());
+
+                    if address as usize + words <= 4000 {
+                        continue;
+                    }
+
+                    AssemblyWarningKind::BlockOutOfMemory { address, words }
+                }
                 _ => continue,
             };
 
@@ -673,7 +705,9 @@ impl<'a> Assembler<'a> {
     /// Assemble the line given it uses a MIX operator.
     fn assemble_mix(&mut self, line: &Line, moa: &MixOpAddress) {
         let address = self.eval_address(moa).unwrap_or_default();
-        let index = self.eval_index(moa).unwrap_or_default();
+        let index = self.eval_index(moa);
+        let index_failed = index.is_err();
+        let index = index.unwrap_or_default();
         let field = self.eval_field(moa).unwrap_or(moa.op().default_field());
         let (sign, [a1, a2]) = address.to_sign_bytes();
         let opcode = moa.op().opcode().to_byte();
@@ -701,7 +735,10 @@ impl<'a> Assembler<'a> {
         }
 
         if let Ok(data_info) = self.push_data(line, raw_inst) {
-            self.instructions.push((data_info.pos, moa.a_part().span()));
+            // A failed index leaves a placeholder that looks unindexed.
+            if !index_failed {
+                self.instructions.push((data_info.pos, moa.a_part().span()));
+            }
 
             match moa.a_part().kind() {
                 APartKind::FutureRef(symbol) => {
@@ -785,14 +822,18 @@ impl<'a> Assembler<'a> {
         let entry_word =
             Word::from_sign_bytes(Sign::Plus, [Byte::MIN, Byte::MIN, Byte::MIN, b4, b5]);
 
+        let mut invalid = false;
         let entry_point = MemoryAddress::try_from(entry_word).unwrap_or_else(|_| {
+            invalid = true;
             self.err_invalid_entry_point(w_value, entry_word);
             MemoryAddress::MIN
         });
 
         let dropped_bytes = value.bytes()[..3].iter().any(|byte| *byte != Byte::MIN);
 
-        if dropped_bytes || (value.sign() == Sign::Minus && !value.is_zero()) {
+        let dropped = dropped_bytes || (value.sign() == Sign::Minus && !value.is_zero());
+
+        if dropped && !invalid {
             let kind = AssemblyWarningKind::EntryPointTruncated {
                 entry_point: entry_point.to_usize() as u16,
             };
@@ -802,6 +843,7 @@ impl<'a> Assembler<'a> {
 
         self.entry_point = Some(entry_point);
         self.entry_point_span = w_value.span();
+        self.warn_implicit_symbols(line.loc().map(Loc::symbol));
 
         // Symbol gets the first location after inserted words. This must be done before insertions
         // because existing future references may refer to this symbol.
@@ -851,6 +893,21 @@ impl<'a> Assembler<'a> {
         }
     }
 
+    /// Warn about future references still undefined at `END`, whether or not a word can be added
+    /// for them. `end_symbol` is the symbol `END` itself defines.
+    fn warn_implicit_symbols(&mut self, end_symbol: Option<Symbol>) {
+        for (symbol, inserts) in &self.future_ref_inserts {
+            if Some(*symbol) != end_symbol
+                && let Some(span) =
+                    inserts.iter().map(|insert| insert.reference).min_by_key(|span| span.start)
+            {
+                let kind = AssemblyWarningKind::ImplicitSymbol { symbol: *symbol };
+
+                self.warnings.push(AssemblyWarning { span, kind });
+            }
+        }
+    }
+
     fn insert_future_refs(&mut self, line: &Line) -> Result<(), ()> {
         for (symbol, inserts) in mem::take(&mut self.future_ref_inserts) {
             // Symbol gets address of a zero word pushed to data.
@@ -860,12 +917,6 @@ impl<'a> Assembler<'a> {
             for insert in inserts {
                 references.push(insert.reference);
                 self.fixup_insert(&insert.pos, value);
-            }
-
-            if let Some(span) = references.iter().copied().min_by_key(|span| span.start) {
-                let kind = AssemblyWarningKind::ImplicitSymbol { symbol };
-
-                self.warnings.push(AssemblyWarning { span, kind });
             }
 
             let debug_info = SymbolDebugInfo { definition: None, symbol, references, value };
@@ -950,6 +1001,8 @@ impl<'a> Assembler<'a> {
                 ExprBinOp::Add => low(value.overflowing_add(rhs)),
                 ExprBinOp::Sub => low(value.overflowing_sub(rhs)),
                 ExprBinOp::Mul => low(value.overflowing_mul(rhs)),
+                // After an error the operands are only placeholders, so dividing them could give
+                // misleading errors.
                 ExprBinOp::Div | ExprBinOp::HighDiv if error => Word::POS_ZERO,
                 ExprBinOp::Div | ExprBinOp::HighDiv if rhs.is_zero() => {
                     self.err_division_by_zero(atomic_expr);
@@ -2425,5 +2478,49 @@ mod tests {
             warnings(" SLA -1\n END 0\n"),
             [(AssemblyWarningKind::NegativeShift { count: -1 }, "-1")]
         );
+    }
+
+    #[test]
+    fn no_address_warnings_from_the_placeholders_of_an_error() {
+        for src in [
+            " LDA -1,7\n END 0\n",
+            " SLA -1,7\n END 0\n",
+            "P EQU -1\n ST2 P,IDX\n END 0\n",
+            "X EQU MISS\n LDA X-1\n END 0\n",
+            " ORIG MISS\n JMP *-1\n END 0\n",
+        ] {
+            assert_eq!(warnings(src), [], "{src}");
+        }
+
+        // The entry point of an invalid `END` is not where execution starts.
+        assert_eq!(warnings(" NOP\n END -4001\n"), []);
+    }
+
+    #[test]
+    fn implicit_symbols_are_reported_when_end_cannot_place_them() {
+        for src in [" ORIG 3999\n LDA V\n END 3999\n", " LDA V\n ORIG 0\n END 0\n"] {
+            let found = warnings(src);
+            let implicit = AssemblyWarningKind::ImplicitSymbol { symbol: make_nonlocal("V") };
+
+            assert!(found.contains(&(implicit, "V")), "{src}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn warns_when_a_block_runs_past_the_end_of_memory() {
+        let block = |address, words| AssemblyWarningKind::BlockOutOfMemory { address, words };
+
+        for (line, warning) in [
+            (" MOVE 3999(2)", block(3999, 2)),
+            (" OUT 3999(18)", block(3999, 24)),
+            (" IN 3990(16)", block(3990, 16)),
+        ] {
+            let found: Vec<_> =
+                warnings(&format!("{line}\n END 0\n")).into_iter().map(|(w, _)| w).collect();
+
+            assert_eq!(found, [warning], "{line}");
+        }
+
+        assert_eq!(warnings(" MOVE 3998(2)\n OUT 3976(18)\n END 0\n"), []);
     }
 }
