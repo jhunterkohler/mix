@@ -695,7 +695,12 @@ pub fn fdiv(ra: Word, v: Word) -> (Word, bool) {
 
     let signbit = u.signbit ^ v.signbit;
     let exp = u.exp - v.exp + FLT_BIAS + 1;
-    let frac = (u.frac >> 6) / v.frac;
+    // The quotient is a fraction like its operands, so it is computed with 64 more bits. It is
+    // less than one, as `u` is divided by the byte size first.
+    let dividend = u128::from(u.frac >> 6) << 64;
+    let divisor = u128::from(v.frac);
+    // A remainder keeps the quotient from looking like a tie when it is rounded.
+    let frac = (dividend / divisor) as u64 | u64::from(dividend % divisor != 0);
     let w = RawFlt { signbit, frac, exp };
 
     flt_pack(flt_norm(w))
@@ -732,4 +737,32 @@ pub fn slb(ra: Word, rx: Word, bits: u32) -> (Word, Word) {
 /// MIX shift right AX binary.
 pub fn srb(ra: Word, rx: Word, bits: u32) -> (Word, Word) {
     unpack_udword(ra.mask_sign(), rx.mask_sign(), pack_udword(ra, rx).unbounded_shr(bits))
+}
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod tests {
+    use super::*;
+    use crate::num::Sign;
+
+    fn float(value: i32) -> Word {
+        flot(Word::try_from(value).unwrap()).0
+    }
+
+    #[test]
+    fn fdiv_divides() {
+        for (u, v, quotient) in [(6, 2, 3), (-6, 2, -3), (1000, 8, 125), (7, 7, 1), (0, 5, 0)] {
+            assert_eq!(fdiv(float(u), float(v)), (float(quotient), false), "{u} / {v}");
+        }
+
+        // Neither of these is exact. In base 64 a third is .21 21 21 21 21..., which rounds down,
+        // and two thirds is .42 42 42 42 42..., which rounds up.
+        for (u, fraction) in [(1, [21, 21, 21, 21]), (2, [42, 42, 42, 43])] {
+            let [b1, b2, b3, b4] = fraction.map(|byte: u8| Byte::try_from(byte).unwrap());
+            let exponent = Byte::try_from(32_u8).unwrap();
+            let quotient = Word::from_sign_bytes(Sign::Plus, [exponent, b1, b2, b3, b4]);
+
+            assert_eq!(fdiv(float(u), float(3)), (quotient, false), "{u} / 3");
+        }
+    }
 }
