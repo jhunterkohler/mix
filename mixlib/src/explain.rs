@@ -137,7 +137,7 @@ fn describe_field(value: Word) -> String {
 /// What to call the device at `unit`.
 fn device_name(unit: DeviceUnit) -> &'static str {
     match unit.kind() {
-        DeviceKind::Tape => "a tape unit",
+        DeviceKind::Tape => "a magnetic tape unit",
         DeviceKind::Disk => "a disk unit",
         DeviceKind::CardReader => "the card reader",
         DeviceKind::CardPunch => "the card punch",
@@ -412,12 +412,12 @@ impl AssemblyWarning {
         match self.kind() {
             AssemblyWarningKind::ImplicitSymbol { symbol: symbol @ Symbol::Local(_) } => {
                 Explanation::new("implicit-symbol", format!("`{symbol}F` has no later `{symbol}H`"))
-                    .primary(span, "a word holding zero is added for it at `END`")
+                    .primary(span, "`END` needs a word holding zero for it")
                     .help(format!("add a `{symbol}H` label after this line"))
             }
             AssemblyWarningKind::ImplicitSymbol { symbol } => {
                 Explanation::new("implicit-symbol", format!("symbol `{symbol}` is never defined"))
-                    .primary(span, "a word holding zero is added for it at `END`")
+                    .primary(span, "`END` needs a word holding zero for it")
                     .help("check the spelling, or define the symbol with a label in column one")
             }
             AssemblyWarningKind::UnusedSymbol { name } => {
@@ -473,7 +473,7 @@ impl AssemblyWarning {
                 format!("`IOC` address should be zero for {}", device_name(*unit)),
             )
             .primary(span, format!("evaluates to {address}"))
-            .note("only a tape uses the address, as the number of blocks to skip"),
+            .note("only a magnetic tape (units 0-7) uses the address, as the number of blocks to skip"),
             AssemblyWarningKind::NegativeShift { count } => {
                 Explanation::new("negative-shift", format!("shift count {count} is negative"))
                     .primary(span, "this instruction cannot run")
@@ -744,5 +744,27 @@ mod tests {
 
         assert_eq!(explanation.title, "`3F` has no later `3H`");
         assert!(has_note(&explanation, NoteKind::Help, "add a `3H` label"));
+    }
+
+    fn first_warning(src: &str) -> Explanation {
+        let ast = Ast::from_str(src).unwrap();
+
+        assemble(&ast, src, None).warnings[0].explain(src)
+    }
+
+    #[test]
+    fn implicit_symbol_does_not_claim_that_a_word_was_added() {
+        for src in [" ORIG 3999\n LDA V\n END 3999\n", " JMP 3F\n END 0\n"] {
+            let explanation = first_warning(src);
+
+            assert_eq!(explanation.labels[0].text, "`END` needs a word holding zero for it");
+        }
+    }
+
+    #[test]
+    fn control_address_note_says_which_tape_uses_the_address() {
+        let explanation = first_warning(" IOC 1(20)\n END 0\n");
+
+        assert!(has_note(&explanation, NoteKind::Note, "only a magnetic tape (units 0-7)"));
     }
 }

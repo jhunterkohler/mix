@@ -159,7 +159,7 @@ impl AssemblyError {
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum AssemblyWarningKind {
-    /// A future reference was never defined, so `END` added a zero word for it.
+    /// A future reference was never defined, so `END` needs a zero word for it.
     #[error("symbol {symbol} is never defined")]
     ImplicitSymbol {
         /// The symbol with no definition.
@@ -280,6 +280,14 @@ struct FutureRefInsert {
     pos: DataPos,
 }
 
+/// An assembled instruction and the parts of its source that a warning may point at.
+#[derive(Debug)]
+struct InstructionSpans {
+    pos: DataPos,
+    address: Span,
+    field: Span,
+}
+
 /// Return value of of `Assembler::push_data` operation.
 #[derive(Debug)]
 struct DataInfo {
@@ -332,6 +340,8 @@ struct Assembler<'a> {
     entry_point: Option<MemoryAddress>,
     /// The span of the value after `END`.
     entry_point_span: Span,
+    /// Whether the entry point drops part of that value.
+    entry_point_truncated: bool,
     /// Inactive defined symbols.
     inactive_symbols: Vec<SymbolDebugInfo>,
     /// Active defined symbols.
@@ -354,9 +364,8 @@ struct Assembler<'a> {
     errors: Vec<AssemblyError>,
     /// Likely mistakes found during assembly.
     warnings: Vec<AssemblyWarning>,
-    /// Where each instruction is, with the span of its address. Checked once every future
-    /// reference has its value.
-    instructions: Vec<(DataPos, Span)>,
+    /// The instructions assembled, checked once every future reference has its value.
+    instructions: Vec<InstructionSpans>,
     /// Symbols referred to by any line, whether or not the line assembled.
     used_symbols: FxHashSet<Symbol>,
 }
@@ -449,6 +458,7 @@ impl<'a> Assembler<'a> {
             sections: vec![ProgramSection { address: MemoryAddress::default(), data: Vec::new() }],
             entry_point: Option::default(),
             entry_point_span: Span::empty(0),
+            entry_point_truncated: false,
             inactive_symbols: Vec::default(),
             active_symbols: FxHashMap::default(),
             future_ref_inserts: FxHashMap::default(),
@@ -607,6 +617,17 @@ impl<'a> Assembler<'a> {
             self.warn_unusable_instructions();
         }
 
+        // After an error the value may come from placeholders.
+        if let Some(entry_point) = outcome
+            && self.entry_point_truncated
+        {
+            let kind = AssemblyWarningKind::EntryPointTruncated {
+                entry_point: entry_point.to_usize() as u16,
+            };
+
+            self.warnings.push(AssemblyWarning { span: self.entry_point_span, kind });
+        }
+
         // After an error, words that belong in memory may be missing.
         if let Some(entry_point) = outcome
             && !self.source_map.contains_key(&entry_point)
@@ -666,7 +687,8 @@ impl<'a> Assembler<'a> {
 
     /// Warn about instructions whose device or unindexed address cannot work.
     fn warn_unusable_instructions(&mut self) {
-        for (pos, span) in &self.instructions {
+        for spans in &self.instructions {
+            let pos = spans.pos;
             let word = self.sections[pos.section_index].data[pos.section_offset];
             let Ok(inst) = Instruction::try_from(word) else { continue };
 
@@ -675,10 +697,17 @@ impl<'a> Assembler<'a> {
 
             // The unit is fixed by the instruction, so this holds even when it is indexed.
             if let Some(kind) = device_warning(inst, unindexed) {
-                self.warnings.push(AssemblyWarning { span: *span, kind });
+                // Only the control address is at fault in the address; the rest is the unit.
+                let span = match kind {
+                    AssemblyWarningKind::ControlAddress { .. } => spans.address,
+                    _ => spans.field,
+                };
+
+                self.warnings.push(AssemblyWarning { span, kind });
             }
 
-            if !unindexed {
+            // A `MOVE` of no words accesses nothing, wherever it starts.
+            if !unindexed || block_len(inst.opcode(), inst.field()) == 0 {
                 continue;
             }
 
@@ -701,7 +730,7 @@ impl<'a> Assembler<'a> {
                 _ => continue,
             };
 
-            self.warnings.push(AssemblyWarning { span: *span, kind });
+            self.warnings.push(AssemblyWarning { span: spans.address, kind });
         }
     }
 
@@ -768,9 +797,7 @@ impl<'a> Assembler<'a> {
     /// Assemble the line given it uses a MIX operator.
     fn assemble_mix(&mut self, line: &Line, moa: &MixOpAddress) {
         let address = self.eval_address(moa).unwrap_or_default();
-        let index = self.eval_index(moa);
-        let index_failed = index.is_err();
-        let index = index.unwrap_or_default();
+        let index = self.eval_index(moa).unwrap_or_default();
         let field = self.eval_field(moa).unwrap_or(moa.op().default_field());
         let (sign, [a1, a2]) = address.to_sign_bytes();
         let opcode = moa.op().opcode().to_byte();
@@ -798,10 +825,11 @@ impl<'a> Assembler<'a> {
         }
 
         if let Ok(data_info) = self.push_data(line, raw_inst) {
-            // A failed index leaves a placeholder that looks unindexed.
-            if !index_failed {
-                self.instructions.push((data_info.pos, moa.a_part().span()));
-            }
+            self.instructions.push(InstructionSpans {
+                pos: data_info.pos,
+                address: moa.a_part().span(),
+                field: moa.f_part().span(),
+            });
 
             match moa.a_part().kind() {
                 APartKind::FutureRef(symbol) => {
@@ -885,24 +913,14 @@ impl<'a> Assembler<'a> {
         let entry_word =
             Word::from_sign_bytes(Sign::Plus, [Byte::MIN, Byte::MIN, Byte::MIN, b4, b5]);
 
-        let mut invalid = false;
         let entry_point = MemoryAddress::try_from(entry_word).unwrap_or_else(|_| {
-            invalid = true;
             self.err_invalid_entry_point(w_value, entry_word);
             MemoryAddress::MIN
         });
 
         let dropped_bytes = value.bytes()[..3].iter().any(|byte| *byte != Byte::MIN);
-
-        let dropped = dropped_bytes || (value.sign() == Sign::Minus && !value.is_zero());
-
-        if dropped && !invalid {
-            let kind = AssemblyWarningKind::EntryPointTruncated {
-                entry_point: entry_point.to_usize() as u16,
-            };
-
-            self.warnings.push(AssemblyWarning { span: w_value.span(), kind });
-        }
+        self.entry_point_truncated =
+            dropped_bytes || (value.sign() == Sign::Minus && !value.is_zero());
 
         self.entry_point = Some(entry_point);
         self.entry_point_span = w_value.span();
@@ -2614,7 +2632,7 @@ mod tests {
             let src = format!(" IOC 1({unit})\n END 0\n");
             let warning = AssemblyWarningKind::UnsupportedControl { unit: device };
 
-            assert_eq!(warnings(&src), [(warning, "1")], "{unit}");
+            assert_eq!(warnings(&src), [(warning, format!("({unit})").as_str())], "{unit}");
         }
     }
 
@@ -2631,5 +2649,23 @@ mod tests {
 
         // A tape skips by the address, and an indexed address is only known when running.
         assert_eq!(warnings(" IOC -1(0)\n IOC 5(7)\n IOC 0(18)\n IOC 1,1(18)\n END 0\n"), []);
+    }
+
+    #[test]
+    fn unsupported_transfers_point_at_the_unit() {
+        let found = warnings(" IN BUF(18)\nBUF ORIG *+24\n END 0\n");
+
+        assert_eq!(found[0].1, "(18)", "{found:?}");
+    }
+
+    #[test]
+    fn no_truncated_entry_point_from_the_placeholders_of_an_error() {
+        assert_eq!(warnings("X EQU MISS\n END X-1\n"), []);
+        assert_eq!(warnings(" ORIG MISS\nS NOP\n END S-1\n"), []);
+    }
+
+    #[test]
+    fn a_move_of_no_words_accesses_no_memory() {
+        assert_eq!(warnings(" MOVE 4000(0)\n MOVE 4001(0)\n MOVE -1(0)\n END 0\n"), []);
     }
 }
