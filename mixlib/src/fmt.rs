@@ -10,7 +10,7 @@
 //!
 //! ## Whitespace
 //!
-//! Leading and trailing whitespace of a whole document is removed. A trailing newline is always
+//! Blank lines at the start and end of a document are removed. A trailing newline is always
 //! inserted. Inline trailing whitespace is removed.
 //!
 //! ## Comments
@@ -56,9 +56,27 @@ const SPACES: [&str; 12] = [
     "           ",
 ];
 
+/// Removes the blank lines around `src`, and any whitespace at its end.
+///
+/// The indentation of the first line is kept, since it means that the line has no `LOC`. A comment
+/// is the exception: it loses its indentation, as it has to start in the first column.
+fn trim_blank_lines(src: &str) -> &str {
+    let src = src.trim_end();
+    let text = src.trim_start();
+
+    if text.starts_with('*') {
+        return text;
+    }
+
+    let indent_end = src.len() - text.len();
+    let line_start = src[..indent_end].rfind('\n').map_or(0, |newline| newline + 1);
+
+    &src[line_start..]
+}
+
 /// Reformats a single document, walking `src` once and writing the result into `dest`.
 struct Formatter<'a> {
-    /// Trimmed source text being formatted.
+    /// Source text being formatted, without its surrounding blank lines.
     src: &'a str,
     /// Cursor over `src`, tracking the unconsumed remainder.
     it: Chars<'a>,
@@ -71,7 +89,7 @@ struct Formatter<'a> {
 impl<'a> Formatter<'a> {
     /// Create a new formatter.
     fn new(src: &'a str, dest: &'a mut String) -> Self {
-        let src = src.trim();
+        let src = trim_blank_lines(src);
         Self { src, it: src.chars(), empties: 0, dest }
     }
 
@@ -244,7 +262,7 @@ pub fn format_to_string(src: &str) -> String {
 mod tests {
     use super::*;
 
-    const TEST_CASES: [(&str, &str); 21] = [
+    const TEST_CASES: [(&str, &str); 26] = [
         ("", "\n"),
         ("\n", "\n"),
         ("\n\n", "\n"),
@@ -266,6 +284,11 @@ mod tests {
         ("* COMMENT\n\n\n\n*COMMENT\n", "* COMMENT\n\n\n*COMMENT\n"),
         ("* COMMENT\r\n* COMMENT\n", "* COMMENT\n* COMMENT\n"),
         ("A          EQU\r\n* COMMENT\n", "A          EQU\n* COMMENT\n"),
+        ("   LDA  100\n", "           LDA  100\n"),
+        ("           LDA  100\n", "           LDA  100\n"),
+        ("\n  \r\n\tHLT\n", "           HLT\n"),
+        ("  HLT", "           HLT\n"),
+        ("\n   * COMMENT\n", "* COMMENT\n"),
     ];
 
     #[test]
