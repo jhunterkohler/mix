@@ -7,8 +7,12 @@ use crate::dev::tape::{BLOCK_BYTES, decode_block, write_block};
 use crate::dev::{Device, DeviceError, DeviceKind, Transfer, check_block_size};
 use crate::num::{Short, Word};
 
+/// Number of blocks a disk or drum holds.
+const DISK_BLOCKS: u32 = 65536;
+
 /// A disk or drum unit, whose blocks are numbered by rX. The sign of rX is ignored.
 ///
+/// The blocks are numbered from 0 through 65535, and any other number is an error.
 /// A block that has never been written reads as zeros. The only `IOC` is M = 0, which positions the
 /// unit at block rX.
 #[derive(Debug)]
@@ -22,8 +26,14 @@ impl<S: Read + Write + Seek> Disk<S> {
         Self { inner }
     }
 
-    fn seek_block(&mut self, number: Word) -> io::Result<()> {
-        let offset = u64::from(number.magnitude()) * BLOCK_BYTES as u64;
+    fn seek_block(&mut self, number: Word) -> Result<(), DeviceError> {
+        let number = number.magnitude();
+
+        if number >= DISK_BLOCKS {
+            return Err(DeviceError("disk block out of range".into()));
+        }
+
+        let offset = u64::from(number) * BLOCK_BYTES as u64;
         self.inner.seek(SeekFrom::Start(offset))?;
         Ok(())
     }
@@ -58,7 +68,7 @@ impl<S: Read + Write + Seek + fmt::Debug> Device for Disk<S> {
             return Err(DeviceError::invalid_control());
         }
 
-        Ok(self.seek_block(position)?)
+        self.seek_block(position)
     }
 
     fn flush(&mut self) -> Result<(), DeviceError> {
@@ -93,6 +103,39 @@ mod tests {
 
         disk.input(block_number(0), &mut block).unwrap();
         assert_eq!(block, first);
+    }
+
+    #[test]
+    fn a_disk_holds_65536_blocks() {
+        let mut disk = Disk::new(Cursor::new(Vec::new()));
+        let mut block = word_range(0, 100);
+
+        for number in [65535, -65535] {
+            disk.output(block_number(number), &block).unwrap();
+            disk.input(block_number(number), &mut block).unwrap();
+            disk.control(Short::POS_ZERO, block_number(number)).unwrap();
+        }
+        assert_eq!(block, word_range(0, 100));
+    }
+
+    #[test]
+    fn a_position_outside_the_disk_is_an_error() {
+        let mut disk = Disk::new(Cursor::new(Vec::new()));
+        let mut block = word_range(0, 100);
+        let message = "disk block out of range";
+
+        for number in [block_number(65536), block_number(-65536), Word::MAX, Word::MIN] {
+            let error = disk.output(number, &block).unwrap_err();
+            assert_eq!(error.to_string(), message);
+            let error = disk.input(number, &mut block).unwrap_err();
+            assert_eq!(error.to_string(), message);
+            let error = disk.control(Short::POS_ZERO, number).unwrap_err();
+            assert_eq!(error.to_string(), message);
+        }
+
+        // Nothing was written, and the disk did not move.
+        assert_eq!(disk.inner.position(), 0);
+        assert_eq!(disk.inner.get_ref().len(), 0);
     }
 
     #[test]

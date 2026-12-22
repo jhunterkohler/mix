@@ -87,8 +87,8 @@ struct Queue {
 pub struct InputQueue(Rc<RefCell<Queue>>);
 
 impl InputQueue {
-    /// Adds a line, which may end with its terminator. Nothing is added if any other character has
-    /// no MIX equivalent.
+    /// Adds a line, which may end with its terminator. Nothing is added if it has an unknown character
+    /// anywhere, though file and stdin lines ignore text past the block width.
     pub fn push(&self, line: &str) -> Result<(), UnknownChar> {
         let line = strip_terminator(line);
 
