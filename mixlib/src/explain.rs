@@ -473,7 +473,10 @@ impl AssemblyWarning {
                 format!("`IOC` address should be zero for {}", device_name(*unit)),
             )
             .primary(span, format!("evaluates to {address}"))
-            .note("only a magnetic tape (units 0-7) uses the address, as the number of blocks to skip"),
+            .note(
+                "only a magnetic tape (units 0-7) uses the address, as the number of blocks to \
+                 skip",
+            ),
             AssemblyWarningKind::NegativeShift { count } => {
                 Explanation::new("negative-shift", format!("shift count {count} is negative"))
                     .primary(span, "this instruction cannot run")

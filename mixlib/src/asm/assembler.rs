@@ -697,7 +697,7 @@ impl<'a> Assembler<'a> {
 
             // The unit is fixed by the instruction, so this holds even when it is indexed.
             if let Some(kind) = device_warning(inst, unindexed) {
-                // Only the control address is at fault in the address; the rest is the unit.
+                // A control address is at fault itself; for the other kinds the fault is the unit.
                 let span = match kind {
                     AssemblyWarningKind::ControlAddress { .. } => spans.address,
                     _ => spans.field,
