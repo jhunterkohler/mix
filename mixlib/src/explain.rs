@@ -401,6 +401,10 @@ impl AssemblyWarning {
                     .primary(span, "a word holding zero is added for it at `END`")
                     .help("check the spelling, or define the symbol with a label in column one")
             }
+            AssemblyWarningKind::UnusedSymbol { name } => {
+                Explanation::new("unused-symbol", format!("symbol `{name}` is never used"))
+                    .primary(span, "")
+            }
         }
     }
 }

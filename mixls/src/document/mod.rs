@@ -373,7 +373,6 @@ impl Document {
                     &self.offsets,
                     self.get_or_init_parse().await,
                     self.get_or_init_assemble().await,
-                    self.get_or_init_symbol_db().await,
                 )
             })
             .await

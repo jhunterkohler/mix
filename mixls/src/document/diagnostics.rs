@@ -1,13 +1,12 @@
+use mixlib::asm::{AssemblyWarning, AssemblyWarningKind};
 use mixlib::explain::{Explanation, NoteKind};
 use mixlib::source::Span;
-use mixlib::symbol::Symbol;
 use tower_lsp_server::ls_types as lsp;
 
 use crate::constants::MIXLIB_DIAGNOSTIC_SOURCE;
 use crate::document::assemble::DocumentAssemble;
 use crate::document::offsets::DocumentOffsets;
 use crate::document::parse::DocumentParse;
-use crate::document::symbols::{SymbolDb, SymbolRef};
 
 /// A secondary location related to a diagnostic, such as the first definition of a symbol.
 #[derive(Clone, Debug)]
@@ -39,9 +38,8 @@ impl DocumentDiagnostics {
         offsets: &DocumentOffsets,
         parse: &DocumentParse,
         assemble: &DocumentAssemble,
-        symbols: &SymbolDb,
     ) -> Self {
-        Factory { text, offsets, parse, assemble, symbols }.create(uri.clone())
+        Factory { text, offsets, parse, assemble }.create(uri.clone())
     }
 
     /// Converts to protocol diagnostics. Related information is only included if
@@ -77,7 +75,6 @@ struct Factory<'a> {
     offsets: &'a DocumentOffsets,
     parse: &'a DocumentParse,
     assemble: &'a DocumentAssemble,
-    symbols: &'a SymbolDb,
 }
 
 impl Factory<'_> {
@@ -92,10 +89,8 @@ impl Factory<'_> {
                 }
             };
 
-            diagnostics.extend(self.assemble.warnings().iter().map(|warning| {
-                self.entry(&warning.explain(self.text), lsp::DiagnosticSeverity::WARNING)
-            }));
-            diagnostics.extend(self.unused_symbols());
+            diagnostics
+                .extend(self.assemble.warnings().iter().map(|warning| self.warning(warning)));
             diagnostics
         } else {
             self.parse.errors().iter().map(|err| self.error(&err.explain(self.text))).collect()
@@ -106,6 +101,18 @@ impl Factory<'_> {
 
     fn error(&self, explanation: &Explanation) -> DocumentDiagnosticEntry {
         self.entry(explanation, lsp::DiagnosticSeverity::ERROR)
+    }
+
+    /// Unused symbols are only faded hints; other warnings are shown as warnings.
+    fn warning(&self, warning: &AssemblyWarning) -> DocumentDiagnosticEntry {
+        let unnecessary = matches!(warning.kind(), AssemblyWarningKind::UnusedSymbol { .. });
+        let severity = if unnecessary {
+            lsp::DiagnosticSeverity::HINT
+        } else {
+            lsp::DiagnosticSeverity::WARNING
+        };
+
+        DocumentDiagnosticEntry { unnecessary, ..self.entry(&warning.explain(self.text), severity) }
     }
 
     fn entry(
@@ -157,24 +164,5 @@ impl Factory<'_> {
             related,
             unnecessary: false,
         }
-    }
-
-    /// Warns about symbols that are defined but never referred to.
-    fn unused_symbols(&self) -> impl Iterator<Item = DocumentDiagnosticEntry> {
-        self.symbols
-            .symbol_entries()
-            // Local symbols are skipped since their references are matched by direction, not name.
-            .filter(|entry| matches!(entry.symbol(), Symbol::NonLocal(_)))
-            .filter(|entry| entry.references().all(SymbolRef::is_definition))
-            .flat_map(|entry| {
-                entry.definitions().map(move |def| DocumentDiagnosticEntry {
-                    range: def.selection_range(),
-                    severity: lsp::DiagnosticSeverity::HINT,
-                    code: "unused-symbol",
-                    message: format!("symbol `{}` is never used", entry.name()),
-                    related: Vec::new(),
-                    unnecessary: true,
-                })
-            })
     }
 }

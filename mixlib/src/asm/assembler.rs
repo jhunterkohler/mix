@@ -4,7 +4,7 @@ use std::mem;
 use std::path::PathBuf;
 
 use line_index::LineIndex;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use siphasher::sip::SipHasher13;
 use thiserror::Error;
 
@@ -164,6 +164,12 @@ pub enum AssemblyWarningKind {
         /// The symbol with no definition.
         symbol: Symbol,
     },
+    /// A non-local symbol was defined but never referred to.
+    #[error("symbol {name} is never used")]
+    UnusedSymbol {
+        /// The symbol name.
+        name: SymbolName,
+    },
 }
 
 /// A likely mistake found during assembly.
@@ -288,6 +294,8 @@ struct Assembler<'a> {
     errors: Vec<AssemblyError>,
     /// Likely mistakes found during assembly.
     warnings: Vec<AssemblyWarning>,
+    /// Symbols referred to by any line, whether or not the line assembled.
+    used_symbols: FxHashSet<Symbol>,
 }
 
 /// Hash source code for assembly.
@@ -324,6 +332,7 @@ impl<'a> Assembler<'a> {
             location_counter: LocationCounter::default(),
             errors: Vec::default(),
             warnings: Vec::default(),
+            used_symbols: FxHashSet::default(),
         }
     }
 
@@ -490,11 +499,26 @@ impl<'a> Assembler<'a> {
             lines = &lines[1..];
         }
 
+        self.warn_unused_symbols();
+
         if self.entry_point.is_none() {
             self.err_no_entry_point();
         }
 
         self.entry_point.filter(|_| self.errors.is_empty())
+    }
+
+    /// Warn about non-local symbols that no line refers to. Every line must have been read.
+    fn warn_unused_symbols(&mut self) {
+        for (symbol, info) in &self.active_symbols {
+            if let Symbol::NonLocal(name) = *symbol
+                && !self.used_symbols.contains(symbol)
+            {
+                let kind = AssemblyWarningKind::UnusedSymbol { name };
+
+                self.warnings.push(AssemblyWarning { span: info.definition, kind });
+            }
+        }
     }
 
     /// Finish assembly by building the output `Program` once we are sure that no errors have
@@ -572,6 +596,10 @@ impl<'a> Assembler<'a> {
             }
             _ => None,
         };
+
+        if let APartKind::FutureRef(symbol) = moa.a_part().kind() {
+            self.used_symbols.insert(*symbol);
+        }
 
         // Must occur after all evaluations.
         self.maybe_define_symbol(line.loc(), self.location_counter.into());
@@ -773,6 +801,8 @@ impl<'a> Assembler<'a> {
                 Ok(self.location_counter.into())
             }
             AtomicExprKind::Symbol(symbol) => {
+                self.used_symbols.insert(*symbol);
+
                 if let Some(info) = self.active_symbols.get_mut(symbol) {
                     info.references.push(atomic_expr.span());
                     Ok(info.value)
@@ -2174,5 +2204,31 @@ mod tests {
         let spans: Vec<_> = warnings(src).into_iter().map(|(_, text)| text).collect();
 
         assert_eq!(spans, ["B", "A"]);
+    }
+
+    #[test]
+    fn warns_about_a_symbol_that_is_never_used() {
+        let unused =
+            |name| AssemblyWarningKind::UnusedSymbol { name: SymbolName::from_str(name).unwrap() };
+
+        assert_eq!(
+            warnings("GONE EQU 1\nSTART NOP\nLAST NOP\n END START\n"),
+            [(unused("GONE"), "GONE"), (unused("LAST"), "LAST")]
+        );
+        // Used by a later line, by its own line, and as a future reference.
+        assert_eq!(warnings("A EQU 1\nB JMP B\n LDA C,A\nC NOP\n END 0\n"), []);
+        // Local symbols are not reported.
+        assert_eq!(warnings("1H NOP\n END 0\n"), []);
+    }
+
+    #[test]
+    fn a_symbol_used_on_a_failing_line_is_not_unused() {
+        assert_eq!(warnings("X EQU 1\n LDA X,7\n END 0\n"), []);
+        assert_eq!(warnings(" ORIG 4000\n LDA X\nX EQU 1\n END 0\n"), []);
+    }
+
+    #[test]
+    fn lines_after_end_leave_usage_unknown() {
+        assert_eq!(warnings("X EQU 1\n END 0\n LDA X\n"), []);
     }
 }
