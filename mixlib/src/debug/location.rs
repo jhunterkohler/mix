@@ -155,17 +155,26 @@ impl Debugger {
     }
 
     fn label_address(&self, name: SymbolName) -> Result<MemoryAddress, ResolveError> {
-        symbol_address(self.symbol_value(name).ok_or(ResolveError::UndefinedLabel(name))?)
+        let info = self
+            .symbol(name)
+            // A word that `END` adds for an undefined symbol is no place in the program.
+            .filter(|info| info.definition().is_some())
+            .ok_or(ResolveError::UndefinedLabel(name))?;
+
+        symbol_address(info.value())
     }
 
-    /// The value of a symbol that the program defines.
+    /// The value of a symbol, whether the program defines it or leaves it to `END`.
     pub(super) fn symbol_value(&self, name: SymbolName) -> Option<Word> {
+        self.symbol(name).map(SymbolDebugInfo::value)
+    }
+
+    fn symbol(&self, name: SymbolName) -> Option<&SymbolDebugInfo> {
         self.program
             .debug_info()
             .symbols()
             .iter()
-            .find(|info| info.symbol() == Symbol::NonLocal(name) && info.definition().is_some())
-            .map(SymbolDebugInfo::value)
+            .find(|info| info.symbol() == Symbol::NonLocal(name))
     }
 
     fn local_address(

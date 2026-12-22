@@ -67,7 +67,7 @@ pub enum EvalError {
     /// The numbers of a field `(L:R)` are not `0 <= L <= R <= 5`.
     #[error("({left}:{right}) is not a field")]
     InvalidField { left: i64, right: i64 },
-    /// The program does not define the symbol.
+    /// The program neither defines nor refers to the symbol.
     #[error("symbol {0} is not defined")]
     UndefinedSymbol(SymbolName),
     /// A local symbol cannot be found.

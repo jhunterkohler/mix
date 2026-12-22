@@ -838,3 +838,23 @@ fn expression_values_format_as_instructions() {
         assert_eq!(format_word(value, Format::Instruction), expected);
     }
 }
+
+#[test]
+fn expressions_see_implicitly_defined_symbols() {
+    // `TEMP` is never defined, so `END` adds a word for it.
+    let mut debugger = debugger(" ORIG 3000\nSTART STA TEMP\n HLT\n END START\n");
+    debugger.emulator_mut().machine_mut().registers_mut().set_reg_a(word!(7));
+    assert_eq!(resume(&mut debugger), Stop::Halted);
+
+    assert_eq!(number(&debugger, "TEMP"), 3002);
+    assert_eq!(number(&debugger, "[TEMP]"), 7);
+    assert_eq!(debugger.place("TEMP"), Ok(Place::Memory(address(3002), None)));
+
+    // It is still not a label to set a breakpoint on.
+    let name: SymbolName = "TEMP".parse().unwrap();
+    assert_eq!(resolve(&debugger, "TEMP"), Err(ResolveError::UndefinedLabel(name)));
+    assert_eq!(
+        debugger.add(BreakpointSpec::Code(Location::Label(name)), Options::default()),
+        Err(BreakpointError::Resolve(ResolveError::UndefinedLabel(name)))
+    );
+}
