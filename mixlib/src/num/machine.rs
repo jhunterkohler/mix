@@ -576,8 +576,8 @@ fn flt_round(mut flt: RawFlt) -> RawFlt {
     let tail = flt.frac & TAIL_MASK;
     let head = flt.frac & !TAIL_MASK;
 
-    // If tail is less than half, or we are rounding down to even, round down.
-    if tail < TAIL_HALF || (tail == TAIL_HALF && (head & HEAD_ONE == 0)) {
+    // Round down if the tail is less than half, or on a tie when the head is already odd.
+    if tail < TAIL_HALF || (tail == TAIL_HALF && (head & HEAD_ONE != 0)) {
         flt.frac = head;
     } else {
         // Here we round up.
@@ -749,6 +749,22 @@ mod tests {
 
     fn float(value: i32) -> Word {
         flot(Word::try_from(value).unwrap()).0
+    }
+
+    /// `exp<<24 | fraction`, with the fraction's first byte at bit 18.
+    fn flt(exp: u32, frac: u32) -> Word {
+        Word::try_from(((exp << 24) | frac) as i32).unwrap()
+    }
+
+    #[test]
+    fn ties_round_to_the_odd_neighbour() {
+        let one = flt(33, 1 << 18);
+        let half_ulp = flt(29, 32 << 18);
+
+        // 1 + half a unit: 1.000000 is even, so round up.
+        assert_eq!(fadd(one, half_ulp).0, flt(33, (1 << 18) | 1));
+        // (1 + 1 unit) + half a unit: already odd after truncation, so it stays.
+        assert_eq!(fadd(flt(33, (1 << 18) | 1), half_ulp).0, flt(33, (1 << 18) | 1));
     }
 
     #[test]
