@@ -2,12 +2,15 @@ SHELL := bash
 CARGO := cargo
 RUSTUP := rustup
 VSCODE_DIR := editors/vscode
+NPM := npm
 
 .PHONY: \
 	clean \
-	coverage \
-	install-tools \
+	deps \
 	test \
+	test-rust \
+	test-vscode \
+	coverage \
 	coverage-rust \
 	coverage-vscode
 
@@ -23,14 +26,22 @@ clean:
 		$(VSCODE_DIR)/.vscode-test \
 		$(VSCODE_DIR)/*.vsix
 
-# Install project tools.
-install-tools:
+# Install dependencies. Does not install cargo, node, or npm.
+deps:
 	$(CARGO) install cargo-llvm-cov --locked
 	$(RUSTUP) toolchain install nightly --component llvm-tools-preview
+	cd $(VSCODE_DIR) && $(NPM) install
 
 # Run tests.
-test:
+test: test-rust test-vscode
+
+# Run rust tests.
+test-rust:
 	$(CARGO) test --all-features --workspace
+
+# Run vscode tests.
+test-vscode:
+	cd $(VSCODE_DIR) && $(NPM) test
 
 # Report all test coverage in coverage/.
 coverage:
