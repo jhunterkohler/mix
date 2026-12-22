@@ -8,7 +8,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use siphasher::sip::SipHasher13;
 use thiserror::Error;
 
-use crate::asm::{Instruction, InstructionIndex, Op};
+use crate::asm::{Instruction, InstructionIndex, Op, OpCode};
 use crate::ast::{
     APart, APartKind, AlfString, Ast, AtomicExpr, AtomicExprKind, Expr, ExprBinOp, FPart,
     FPartKind, IPart, IPartKind, Line, Loc, MixOpAddress, OpAddressKind, WValue,
@@ -185,6 +185,18 @@ pub enum AssemblyWarningKind {
         /// The address execution starts at.
         entry_point: u16,
     },
+    /// An instruction that accesses memory or jumps has an unindexed address outside memory.
+    #[error("address {address} is outside memory")]
+    AddressOutOfMemory {
+        /// The address of the instruction.
+        address: i16,
+    },
+    /// A shift instruction has an unindexed negative count.
+    #[error("shift count {count} is negative")]
+    NegativeShift {
+        /// The shift count.
+        count: i16,
+    },
 }
 
 /// A likely mistake found during assembly.
@@ -246,7 +258,7 @@ struct DataInfo {
 }
 
 /// Position of a piece of data in assembly.
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 struct DataPos {
     /// Index in `Assembler::sections`.
     section_index: usize,
@@ -311,8 +323,30 @@ struct Assembler<'a> {
     errors: Vec<AssemblyError>,
     /// Likely mistakes found during assembly.
     warnings: Vec<AssemblyWarning>,
+    /// Where each instruction is, with the span of its address. Checked once every future
+    /// reference has its value.
+    instructions: Vec<(DataPos, Span)>,
     /// Symbols referred to by any line, whether or not the line assembled.
     used_symbols: FxHashSet<Symbol>,
+}
+
+/// Whether the address of an instruction with this opcode names a location in memory.
+fn uses_memory(opcode: OpCode) -> bool {
+    !matches!(
+        opcode,
+        OpCode::Nop
+            | OpCode::Special
+            | OpCode::Shift
+            | OpCode::IoControl
+            | OpCode::ModifyA
+            | OpCode::Modify1
+            | OpCode::Modify2
+            | OpCode::Modify3
+            | OpCode::Modify4
+            | OpCode::Modify5
+            | OpCode::Modify6
+            | OpCode::ModifyX
+    )
 }
 
 /// Hash source code for assembly.
@@ -350,6 +384,7 @@ impl<'a> Assembler<'a> {
             location_counter: LocationCounter::default(),
             errors: Vec::default(),
             warnings: Vec::default(),
+            instructions: Vec::default(),
             used_symbols: FxHashSet::default(),
         }
     }
@@ -491,6 +526,7 @@ impl<'a> Assembler<'a> {
     /// One time assemble given the `Assembler`'s configuration.
     fn assemble(mut self) -> Assembly {
         let outcome = self.assemble_lines();
+        self.warn_unusable_addresses();
 
         // After an error, words that belong in memory may be missing.
         if let Some(entry_point) = outcome
@@ -546,6 +582,31 @@ impl<'a> Assembler<'a> {
 
                 self.warnings.push(AssemblyWarning { span: info.definition, kind });
             }
+        }
+    }
+
+    /// Warn about unindexed instructions whose address cannot work.
+    fn warn_unusable_addresses(&mut self) {
+        for (pos, span) in &self.instructions {
+            let word = self.sections[pos.section_index].data[pos.section_offset];
+            let Ok(inst) = Instruction::try_from(word) else { continue };
+
+            if inst.index() != InstructionIndex::None {
+                continue;
+            }
+
+            let address = inst.address().to_i16();
+            let kind = match inst.opcode() {
+                OpCode::Shift if address < 0 => {
+                    AssemblyWarningKind::NegativeShift { count: address }
+                }
+                opcode if uses_memory(opcode) && !(0..4000).contains(&address) => {
+                    AssemblyWarningKind::AddressOutOfMemory { address }
+                }
+                _ => continue,
+            };
+
+            self.warnings.push(AssemblyWarning { span: *span, kind });
         }
     }
 
@@ -640,6 +701,8 @@ impl<'a> Assembler<'a> {
         }
 
         if let Ok(data_info) = self.push_data(line, raw_inst) {
+            self.instructions.push((data_info.pos, moa.a_part().span()));
+
             match moa.a_part().kind() {
                 APartKind::FutureRef(symbol) => {
                     let reference = moa.a_part().span();
@@ -2320,5 +2383,47 @@ mod tests {
         assert_eq!(warnings(" HLT\n END 100\n"), [(empty, "100")]);
         // Words added by `END` count.
         assert_eq!(warnings(" ORIG 1\n LDA =3=\n END 2\n"), []);
+    }
+
+    #[test]
+    fn warns_about_an_unindexed_address_outside_memory() {
+        let outside = |address| AssemblyWarningKind::AddressOutOfMemory { address };
+
+        for (line, address, text) in [
+            (" LDA 4000", 4000, "4000"),
+            (" STA -1", -1, "-1"),
+            (" JMP -1", -1, "-1"),
+            (" OUT 4095(18)", 4095, "4095"),
+        ] {
+            let src = format!("{line}\n END 0\n");
+
+            assert_eq!(warnings(&src), [(outside(address), text)], "{line}");
+        }
+
+        // The address of a future reference is only known later.
+        assert_eq!(warnings(" LDA X\nX EQU 4000\n END 0\n"), [(outside(4000), "X")]);
+    }
+
+    #[test]
+    fn addresses_that_are_not_used_as_written_are_not_warned_about() {
+        for line in [
+            " LDA 3999",
+            " LDA -0",
+            " LDA -1,1",
+            " ENTA -1",
+            " IOC -1(18)",
+            " NOP 4095",
+            " SLA -1,1",
+        ] {
+            assert_eq!(warnings(&format!("{line}\n END 0\n")), [], "{line}");
+        }
+    }
+
+    #[test]
+    fn warns_about_a_negative_shift_count() {
+        assert_eq!(
+            warnings(" SLA -1\n END 0\n"),
+            [(AssemblyWarningKind::NegativeShift { count: -1 }, "-1")]
+        );
     }
 }

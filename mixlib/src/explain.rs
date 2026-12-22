@@ -422,6 +422,17 @@ impl AssemblyWarning {
             )
             .primary(span, "execution starts here")
             .help("give `END` the label of the first instruction"),
+            AssemblyWarningKind::AddressOutOfMemory { address } => Explanation::new(
+                "address-out-of-memory",
+                format!("address {address} is outside memory"),
+            )
+            .primary(span, "this instruction cannot run")
+            .help("memory addresses are 0 through 3999"),
+            AssemblyWarningKind::NegativeShift { count } => {
+                Explanation::new("negative-shift", format!("shift count {count} is negative"))
+                    .primary(span, "this instruction cannot run")
+                    .help("to shift the other way, use the opposite shift instruction")
+            }
         }
     }
 }

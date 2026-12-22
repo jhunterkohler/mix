@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Warnings for code that assembles but is probably a mistake.
 - Language server features: diagnostics as you type with related locations, hover details
   (assembled word and address, symbol values and uses), signature help, completion by operand
   position, go to definition, references, highlights, rename with validation, outline, folding,
