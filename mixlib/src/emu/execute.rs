@@ -4,6 +4,7 @@ use std::convert::identity;
 use std::ops::Neg;
 
 use crate::asm::{Instruction, InstructionIndex};
+use crate::emu::io::Devices;
 use crate::emu::{FaultKind, IndexReg, Machine, MachineRegisters, Observer, Outcome, WordReg};
 use crate::field;
 use crate::mem::{MemoryAddress, MemoryRange};
@@ -36,10 +37,13 @@ pub(super) fn indexed_address(
 /// all that can fail before it changes or reports anything. The location and the clock are for
 /// the caller to update, once the instruction has succeeded.
 pub(super) struct Execution<'a, O> {
-    machine: &'a mut Machine,
-    observer: &'a mut O,
+    pub(super) machine: &'a mut Machine,
+    pub(super) devices: &'a mut Devices,
+    pub(super) observer: &'a mut O,
     /// M, the instruction's address after indexing.
-    address: Short,
+    pub(super) address: Short,
+    /// The time the instruction starts, which is later than the clock if it has to wait.
+    pub(super) start: u64,
     /// The location after the instruction, which is what a jump puts in rJ.
     following: LocationCounter,
     /// The location to continue at.
@@ -49,22 +53,27 @@ pub(super) struct Execution<'a, O> {
 impl<'a, O: Observer> Execution<'a, O> {
     pub(super) fn new(
         machine: &'a mut Machine,
+        devices: &'a mut Devices,
         observer: &'a mut O,
+        clock: u64,
         fetched_from: MemoryAddress,
         address: Short,
     ) -> Self {
         let following = LocationCounter::location_after(fetched_from);
 
-        Self { machine, observer, address, following, next: following.into() }
+        let next = following.into();
+
+        Self { machine, devices, observer, address, start: clock, following, next }
     }
 
-    /// Executes `instruction`, returning its outcome and the location to continue at.
+    /// Executes `instruction`, returning its outcome, the location to continue at and the time it
+    /// started.
     pub(super) fn execute(
         mut self,
         instruction: Instruction,
-    ) -> Result<(Outcome, Short), FaultKind> {
+    ) -> Result<(Outcome, Short, u64), FaultKind> {
         let outcome = self.dispatch(instruction)?;
-        Ok((outcome, self.next))
+        Ok((outcome, self.next, self.start))
     }
 
     fn dispatch(&mut self, instruction: Instruction) -> Result<Outcome, FaultKind> {
@@ -76,7 +85,7 @@ impl<'a, O: Observer> Execution<'a, O> {
 
         match instruction {
             NOP { .. } => {}
-            HLT { .. } => return Ok(Outcome::Halted),
+            HLT { .. } => return self.halt(),
 
             LDA { field, .. } => self.load_word(WordReg::A, field, identity)?,
             LD1 { field, .. } => self.load_index(IndexReg::I1, field, identity)?,
@@ -240,9 +249,11 @@ impl<'a, O: Observer> Execution<'a, O> {
             FIX { .. } => self.set_a_with_overflow(machine::fix(regs.reg_a())),
             FCMP { .. } => self.fcmp()?,
 
-            IN { .. } | OUT { .. } | IOC { .. } | JBUS { .. } | JRED { .. } => {
-                todo!("{} is not implemented", instruction.op())
-            }
+            IN { field, .. } => return self.input(field),
+            OUT { field, .. } => return self.output(field),
+            IOC { field, .. } => return self.control(field),
+            JBUS { field, .. } => self.jump_on_unit(field, true)?,
+            JRED { field, .. } => self.jump_on_unit(field, false)?,
         }
 
         Ok(Outcome::Executed)
@@ -250,8 +261,19 @@ impl<'a, O: Observer> Execution<'a, O> {
 
     /// Returns the address of the operand that the instruction reads.
     fn operand_address(&self) -> Result<MemoryAddress, FaultKind> {
-        MemoryAddress::try_from(self.address)
-            .map_err(|_| FaultKind::LoadMemoryOutOfBounds(self.address))
+        let address = MemoryAddress::try_from(self.address)
+            .map_err(|_| FaultKind::LoadMemoryOutOfBounds(self.address))?;
+
+        self.check_load(address)?;
+        Ok(address)
+    }
+
+    /// Faults if a device has yet to fill `address`.
+    fn check_load(&self, address: MemoryAddress) -> Result<(), FaultKind> {
+        match self.devices.input_using(address.into(), self.start) {
+            Some(unit) => Err(FaultKind::LoadMemoryConflict(unit, address)),
+            None => Ok(()),
+        }
     }
 
     /// Reads and reports the operand. Nothing may fail after this.
@@ -293,6 +315,9 @@ impl<'a, O: Observer> Execution<'a, O> {
     fn store(&mut self, field: FieldSpec, value: impl Into<Word>) -> Result<(), FaultKind> {
         let address = MemoryAddress::try_from(self.address)
             .map_err(|_| FaultKind::StoreMemoryOutOfBounds(self.address))?;
+        if let Some(unit) = self.devices.any_using(address.into(), self.start) {
+            return Err(FaultKind::StoreMemoryConflict(unit, address));
+        }
         let old = self.machine.memory()[address];
         let new = old.with_store(value.into(), field);
 
@@ -402,6 +427,12 @@ impl<'a, O: Observer> Execution<'a, O> {
             .ok_or(FaultKind::MoveSrcOutOfBounds(self.address, count))?;
         let destination = MemoryRange::from_short_len(to, len)
             .ok_or(FaultKind::MoveDestOutOfBounds(to, count))?;
+        if let Some(unit) = self.devices.input_using(source, self.start) {
+            return Err(FaultKind::MoveSrcConflict(unit, source));
+        }
+        if let Some(unit) = self.devices.any_using(destination, self.start) {
+            return Err(FaultKind::MoveDestConflict(unit, destination));
+        }
         // As the destination is in memory, rI1 ends at most one past it.
         let new_i1 = Short::try_from(destination.last.to_usize() + 1)
             .map_err(|_| FaultKind::IncIndexOverflow)?;
@@ -440,8 +471,9 @@ impl<'a, O: Observer> Execution<'a, O> {
 
     /// `FCMP`: compares rA and the operand, with the tolerance in location 0.
     fn fcmp(&mut self) -> Result<(), FaultKind> {
-        let operand = self.read_operand(field!(0:5))?;
         let zero = MemoryAddress::MIN;
+        self.check_load(zero)?;
+        let operand = self.read_operand(field!(0:5))?;
         self.observer.read(zero);
 
         let tolerance = self.machine.memory()[zero];
@@ -450,7 +482,7 @@ impl<'a, O: Observer> Execution<'a, O> {
         Ok(())
     }
 
-    fn jump_if(&mut self, condition: bool) {
+    pub(super) fn jump_if(&mut self, condition: bool) {
         if condition {
             self.machine.registers_mut().set_reg_j(self.following);
             self.next = self.address;

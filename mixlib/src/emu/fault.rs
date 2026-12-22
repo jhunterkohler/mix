@@ -63,7 +63,7 @@ pub enum FaultKind {
     /// An `OUT` instruction named a device that does not support output.
     ///
     /// Holds the unit named by the instruction.
-    #[error("device does not support output")]
+    #[error("device unit {unit} does not support output", unit = .0.to_usize())]
     DeviceOutputUnsupported(DeviceUnit),
     /// The block of an `OUT` instruction was not entirely within memory.
     ///
@@ -89,7 +89,7 @@ pub enum FaultKind {
     /// An `IN` instruction named a device that does not support input.
     ///
     /// Holds the unit named by the instruction.
-    #[error("device does not support input")]
+    #[error("device unit {unit} does not support input", unit = .0.to_usize())]
     DeviceInputUnsupported(DeviceUnit),
     /// The block of an `IN` instruction was not entirely within memory.
     ///
@@ -222,7 +222,7 @@ mod tests {
                 "cannot store to memory address 100: \
                  in use by device unit 16",
             ),
-            (DeviceOutputUnsupported(unit), "device does not support output"),
+            (DeviceOutputUnsupported(unit), "device unit 16 does not support output"),
             (
                 DeviceOutputOutOfBounds(unit, short!(3999)),
                 "cannot output to device unit 16: \
@@ -233,7 +233,7 @@ mod tests {
                 "cannot output from memory addresses 100 to 115: \
                  in use by device unit 16",
             ),
-            (DeviceInputUnsupported(unit), "device does not support input"),
+            (DeviceInputUnsupported(unit), "device unit 16 does not support input"),
             (
                 DeviceInputOutOfBounds(unit, short!(3990)),
                 "cannot input from device unit 16: \

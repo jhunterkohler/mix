@@ -4,15 +4,25 @@ use std::cmp::Ordering;
 
 use mixlib::asm::assemble;
 use mixlib::ast::Ast;
-use mixlib::emu::{Emulator, Fault, FaultKind, IndexReg, Machine, Observer, Outcome, RunOutcome};
-use mixlib::mem::MemoryAddress;
+use mixlib::dev::{
+    CardReader, Device, DeviceError, DeviceKind, DeviceUnit, InputQueue, LinePrinter, SharedBuffer,
+    Tape, Terminal, Transfer,
+};
+use mixlib::emu::{
+    Emulator, Fault, FaultKind, IndexReg, IoOperation, Machine, Observer, Outcome, RunOutcome,
+    Timing,
+};
+use mixlib::mem::{MemoryAddress, MemoryRange};
 use mixlib::num::{Byte, LocationCounter, Short, Sign, Word, machine};
 use mixlib::{byte, short, word};
 
 fn load(src: &str) -> Emulator {
+    load_into(Emulator::new(), src)
+}
+
+fn load_into(mut emulator: Emulator, src: &str) -> Emulator {
     let ast: Ast = src.parse().unwrap();
     let program = assemble(&ast, src, None).result.unwrap();
-    let mut emulator = Emulator::new();
     emulator.load(&program);
     emulator
 }
@@ -385,11 +395,16 @@ fn loading_and_resetting_clear_the_state() {
 
 #[derive(Default)]
 struct Recorder {
+    ios: Vec<(DeviceUnit, IoOperation)>,
     reads: Vec<MemoryAddress>,
     writes: Vec<(MemoryAddress, Word, Word)>,
 }
 
 impl Observer for Recorder {
+    fn io(&mut self, unit: DeviceUnit, operation: IoOperation) {
+        self.ios.push((unit, operation));
+    }
+
     fn read(&mut self, address: MemoryAddress) {
         self.reads.push(address);
     }
@@ -1199,4 +1214,365 @@ fn arithmetic_reports_its_operand_read() {
 
         assert_eq!(recorder.reads, [address(2000)], "{op}");
     }
+}
+
+// Input and output.
+
+/// Timing in which every operation on every device takes `u`.
+fn latency(u: u64) -> Timing {
+    let mut timing = Timing::default();
+    for unit in DeviceUnit::iter() {
+        timing.set_all(unit.kind(), u);
+    }
+    timing
+}
+
+/// An emulator running `lines` from location 0, with a terminal fed by the queue and writing to
+/// the buffer, and a line printer writing to the same buffer.
+fn with_devices(u: u64, lines: &[&str]) -> (Emulator, InputQueue, SharedBuffer) {
+    let queue = InputQueue::default();
+    let output = SharedBuffer::default();
+    let mut emulator = Emulator::with_timing(latency(u));
+    emulator
+        .attach(DeviceUnit::Terminal, Box::new(Terminal::new(queue.clone(), output.clone())))
+        .unwrap();
+    emulator.attach(DeviceUnit::LinePrinter, Box::new(LinePrinter::new(output.clone()))).unwrap();
+
+    let src = lines.join("\n ");
+    let emulator = load_into(emulator, &format!(" ORIG 0\n {src}\n END 0"));
+    (emulator, queue, output)
+}
+
+/// The first word of a line starting with `AB`.
+fn ab() -> Word {
+    word!(+, 1, 2, 0, 0, 0)
+}
+
+#[test]
+fn in_with_an_empty_queue_blocks_and_retries() {
+    let (mut emulator, queue, _) = with_devices(0, &["IN 1000(19)", "HLT"]);
+    let mut recorder = Recorder::default();
+    let before = Snapshot::of(&emulator);
+
+    let blocked = Outcome::Blocked { unit: DeviceUnit::Terminal };
+    assert_eq!(emulator.step_with(&mut recorder).unwrap(), blocked);
+    before.assert_unchanged(&emulator);
+    assert_eq!(recorder.ios, []);
+    assert_eq!(emulator.run(10).unwrap(), RunOutcome::Blocked { unit: DeviceUnit::Terminal });
+
+    queue.push("AB").unwrap();
+    assert_eq!(emulator.step_with(&mut recorder).unwrap(), Outcome::Executed);
+    assert_eq!(emulator.machine().memory()[address(1000)], ab());
+    assert_eq!(emulator.clock(), 1);
+    assert_eq!(recorder.ios, [(DeviceUnit::Terminal, IoOperation::Input)]);
+    let expected: Vec<_> = (1000..1014).map(address).collect();
+    assert_eq!(recorder.writes.iter().map(|write| write.0).collect::<Vec<_>>(), expected);
+}
+
+#[test]
+fn blocked_on_a_busy_unit_does_not_wait() {
+    let (mut emulator, queue, _) = with_devices(100, &["IN 1000(19)", "IN 1100(19)"]);
+    queue.push("A").unwrap();
+    emulator.step().unwrap();
+    let before = Snapshot::of(&emulator);
+
+    assert_eq!(emulator.step().unwrap(), Outcome::Blocked { unit: DeviceUnit::Terminal });
+
+    before.assert_unchanged(&emulator);
+    assert_eq!(emulator.busy_until(DeviceUnit::Terminal), Some(100));
+}
+
+#[test]
+fn in_on_the_printer_faults() {
+    let (mut emulator, ..) = with_devices(0, &["IN 1000(18)"]);
+    let fault = step_fault(&mut emulator);
+    assert_eq!(fault.kind, FaultKind::DeviceInputUnsupported(DeviceUnit::LinePrinter));
+    assert_eq!(fault.kind.to_string(), "device unit 18 does not support input");
+}
+
+#[test]
+fn out_on_the_card_reader_faults() {
+    let (mut emulator, ..) = with_devices(0, &["OUT 1000(16)"]);
+    let fault = step_fault(&mut emulator);
+    assert_eq!(fault.kind, FaultKind::DeviceOutputUnsupported(DeviceUnit::CardReader));
+    assert_eq!(fault.kind.to_string(), "device unit 16 does not support output");
+}
+
+#[test]
+fn a_missing_device_faults() {
+    for line in ["IN 1000(0)", "OUT 1000(0)", "IOC 0(0)", "JBUS 0(0)", "JRED 0(0)"] {
+        let mut emulator = load_lines(&[line.to_owned()]);
+        let fault = step_fault(&mut emulator);
+        assert_eq!(fault.kind, FaultKind::NoDevice(DeviceUnit::Tape0), "{line}");
+    }
+}
+
+#[test]
+fn a_block_outside_memory_faults() {
+    for (line, kind) in [
+        ("IN 3990(19)", FaultKind::DeviceInputOutOfBounds(DeviceUnit::Terminal, short!(3990))),
+        ("OUT -1(19)", FaultKind::DeviceOutputOutOfBounds(DeviceUnit::Terminal, short!(-1))),
+    ] {
+        let (mut emulator, ..) = with_devices(0, &[line]);
+        assert_eq!(step_fault(&mut emulator).kind, kind);
+    }
+}
+
+#[test]
+fn a_device_error_faults_without_waiting() {
+    let (mut emulator, ..) = with_devices(100, &["IOC 0(18)", "IOC 1(18)"]);
+    emulator.step().unwrap();
+
+    let fault = step_fault(&mut emulator);
+
+    let message = "invalid IOC operation for this device".to_owned();
+    assert_eq!(fault.kind, FaultKind::Device { unit: DeviceUnit::LinePrinter, message });
+}
+
+#[test]
+fn reading_a_pending_input_block_faults() {
+    let (mut emulator, queue, _) = with_devices(100, &["IN 1000(19)", "LDA 1000"]);
+    queue.push("AB").unwrap();
+    emulator.step().unwrap();
+
+    let fault = step_fault(&mut emulator);
+
+    let kind = FaultKind::LoadMemoryConflict(DeviceUnit::Terminal, address(1000));
+    assert_eq!((fault.location, fault.kind), (short!(1), kind));
+}
+
+#[test]
+fn every_access_to_a_pending_input_block_faults() {
+    let unit = DeviceUnit::Terminal;
+    let load = FaultKind::LoadMemoryConflict(unit, address(1013));
+    let store = FaultKind::StoreMemoryConflict(unit, address(1013));
+    let sized = |start, len| MemoryRange::from_address_len(address(start), len).unwrap();
+
+    for (line, kind) in [
+        ("LD1 1013", load.clone()),
+        ("ADD 1013", load.clone()),
+        ("CMPA 1013", load.clone()),
+        ("FDIV 1013", load.clone()),
+        ("FCMP 1013", load.clone()),
+        ("STA 1013", store.clone()),
+        ("STZ 1013(1:1)", store),
+        ("MOVE 1012(2)", FaultKind::MoveSrcConflict(unit, sized(1012, 2))),
+        ("MOVE 0(2)", FaultKind::MoveDestConflict(unit, sized(999, 2))),
+        ("OUT 990(18)", FaultKind::DeviceOutputConflict(unit, sized(990, 24))),
+        ("IN 1013(16)", FaultKind::DeviceInputConflict(unit, sized(1013, 16))),
+    ] {
+        let (mut emulator, queue, _) = with_devices(100, &["IN 1000(19)", line]);
+        emulator.attach(DeviceUnit::CardReader, Box::new(CardReader::new(queue.clone()))).unwrap();
+        emulator.machine_mut().registers_mut().set_reg_i1(short!(999));
+        queue.push("AB").unwrap();
+        queue.push("AB").unwrap();
+        emulator.step().unwrap();
+
+        assert_eq!(step_fault(&mut emulator).kind, kind, "{line}");
+    }
+
+    // The block ends where it ends.
+    let (mut emulator, queue, _) = with_devices(100, &["IN 1000(19)", "OUT 1014(18)"]);
+    queue.push("AB").unwrap();
+    emulator.step().unwrap();
+    assert_eq!(emulator.step().unwrap(), Outcome::Executed);
+}
+
+#[test]
+fn fetching_from_a_pending_input_block_faults() {
+    let (mut emulator, queue, _) = with_devices(100, &["IN 1(19)", "NOP"]);
+    queue.push("A").unwrap();
+    emulator.step().unwrap();
+
+    let fault = step_fault(&mut emulator);
+
+    assert_eq!(fault.kind, FaultKind::LoadMemoryConflict(DeviceUnit::Terminal, address(1)));
+    assert_eq!((fault.instruction, fault.address), (None, None));
+}
+
+#[test]
+fn writing_a_pending_output_block_faults() {
+    let (mut emulator, ..) = with_devices(100, &["OUT 1000(18)", "LDA 1000", "STA 1000"]);
+    emulator.step().unwrap();
+    assert_eq!(emulator.step().unwrap(), Outcome::Executed);
+
+    let fault = step_fault(&mut emulator);
+
+    let kind = FaultKind::StoreMemoryConflict(DeviceUnit::LinePrinter, address(1000));
+    assert_eq!(fault.kind, kind);
+}
+
+#[test]
+fn input_arrives_when_the_unit_is_ready() {
+    let (mut emulator, queue, _) =
+        with_devices(100, &["IN 1000(19)", "JBUS *(19)", "LDA 1000", "HLT"]);
+    queue.push("AB").unwrap();
+    let mut recorder = Recorder::default();
+
+    emulator.step_with(&mut recorder).unwrap();
+    assert_eq!(emulator.machine().memory()[address(1000)], Word::POS_ZERO);
+    assert_eq!(recorder.writes, []);
+
+    while emulator.machine().location() == short!(1) {
+        emulator.step_with(&mut recorder).unwrap();
+    }
+    assert_eq!(recorder.writes.len(), 14);
+    assert_eq!(emulator.busy_until(DeviceUnit::Terminal), None);
+
+    finish(&mut emulator);
+    assert_eq!(emulator.machine().registers().reg_a(), ab());
+}
+
+#[test]
+fn jbus_loop_takes_the_latency() {
+    let (mut emulator, ..) = with_devices(100, &["IOC 0(18)", "JBUS *(18)", "JRED 4(18)", "HLT"]);
+
+    emulator.step().unwrap();
+    while emulator.machine().location() == short!(1) {
+        emulator.step().unwrap();
+    }
+    assert_eq!(emulator.clock(), 101);
+
+    // Ready, so this jumps.
+    emulator.step().unwrap();
+    assert_eq!(emulator.machine().location(), short!(4));
+}
+
+#[test]
+fn a_second_operation_waits() {
+    let (mut emulator, _, output) = with_devices(100, &["OUT 1000(18)", "OUT 1000(18)"]);
+
+    emulator.step().unwrap();
+    assert_eq!(emulator.busy_until(DeviceUnit::LinePrinter), Some(100));
+    emulator.step().unwrap();
+
+    assert_eq!(emulator.clock(), 101);
+    assert_eq!(emulator.busy_until(DeviceUnit::LinePrinter), Some(200));
+    assert_eq!(String::from_utf8(output.take()).unwrap().lines().count(), 2);
+}
+
+#[test]
+fn an_operation_on_a_unit_still_reading_sees_what_it_read() {
+    // `OUT` of a block being input on the same unit waits for the input.
+    let (mut emulator, queue, output) = with_devices(100, &["IN 1000(19)", "OUT 1000(19)", "HLT"]);
+    queue.push("AB").unwrap();
+
+    finish(&mut emulator);
+
+    assert!(output.take().starts_with(b"AB "));
+}
+
+#[test]
+fn hlt_completes_pending_output() {
+    let (mut emulator, queue, output) = with_devices(100, &["OUT 1000(18)", "IN 1100(19)", "HLT"]);
+    queue.push("AB").unwrap();
+
+    finish(&mut emulator);
+
+    assert_eq!(emulator.busy_until(DeviceUnit::LinePrinter), None);
+    assert_eq!(emulator.busy_until(DeviceUnit::Terminal), None);
+    assert_eq!(emulator.machine().memory()[address(1100)], ab());
+    // The terminal is done at 101, and `HLT` then takes its 10.
+    assert_eq!(emulator.clock(), 111);
+    assert_eq!(output.take(), format!("{:120}\n", "").into_bytes());
+}
+
+#[test]
+fn a_spinning_jbus_still_reaches_the_limit() {
+    let (mut emulator, ..) = with_devices(u64::MAX / 2, &["IOC 0(18)", "JBUS *(18)", "HLT"]);
+
+    assert_eq!(emulator.run(1000).unwrap(), RunOutcome::LimitReached);
+    assert_eq!(emulator.clock(), 1000);
+}
+
+#[test]
+fn reset_restarts_devices_and_drops_pending_operations() {
+    let (mut emulator, queue, output) = with_devices(100, &["IN 1000(19)", "OUT 2000(18)"]);
+    queue.push("AB").unwrap();
+    emulator.step().unwrap();
+    emulator.step().unwrap();
+
+    emulator.reset();
+
+    assert_eq!(emulator.busy_until(DeviceUnit::Terminal), None);
+    assert_eq!(emulator.busy_until(DeviceUnit::LinePrinter), None);
+    assert_eq!(emulator.machine().memory()[address(1000)], Word::POS_ZERO);
+    assert_eq!(output.take(), b"");
+}
+
+#[test]
+fn attach_checks_the_kind_of_device() {
+    let mut emulator = Emulator::new();
+    let tape = || Box::new(Tape::new(std::io::Cursor::new(Vec::new())));
+    assert!(!emulator.has_device(DeviceUnit::Tape0));
+
+    let wrong = emulator.attach(DeviceUnit::Disk0, tape()).unwrap_err();
+    assert_eq!(wrong.0.kind(), DeviceUnit::Tape0.kind());
+    assert!(!emulator.has_device(DeviceUnit::Disk0));
+
+    assert!(emulator.attach(DeviceUnit::Tape0, tape()).unwrap().is_none());
+    assert!(emulator.has_device(DeviceUnit::Tape0));
+    assert!(emulator.attach(DeviceUnit::Tape0, tape()).unwrap().is_some());
+    assert!(emulator.detach(DeviceUnit::Tape0).is_some());
+    assert!(!emulator.has_device(DeviceUnit::Tape0));
+    assert!(emulator.detach(DeviceUnit::Tape0).is_none());
+}
+
+#[test]
+fn timing_is_set_by_kind_and_operation() {
+    let mut timing = Timing::realistic();
+    let printer = DeviceUnit::LinePrinter.kind();
+    assert_eq!(timing.latency(printer, IoOperation::Control), 10_000);
+    assert_eq!(timing.latency(printer, IoOperation::Output), 7500);
+    assert_eq!(timing.latency(DeviceUnit::CardReader.kind(), IoOperation::Input), 10_000);
+
+    timing.set(printer, IoOperation::Output, 3);
+    assert_eq!(timing.latency(printer, IoOperation::Output), 3);
+    assert_eq!(timing.latency(printer, IoOperation::Control), 10_000);
+    assert_eq!(Timing::default().latency(printer, IoOperation::Output), 0);
+}
+
+/// A tape unit that can be neither flushed nor restarted.
+#[derive(Debug)]
+struct Stuck;
+
+impl Device for Stuck {
+    fn kind(&self) -> DeviceKind {
+        DeviceKind::Tape
+    }
+
+    fn input(&mut self, _position: Word, _block: &mut [Word]) -> Result<Transfer, DeviceError> {
+        Ok(Transfer::Complete)
+    }
+
+    fn output(&mut self, _position: Word, _block: &[Word]) -> Result<(), DeviceError> {
+        Ok(())
+    }
+
+    fn control(&mut self, _m: Short, _position: Word) -> Result<(), DeviceError> {
+        Ok(())
+    }
+
+    fn flush(&mut self) -> Result<(), DeviceError> {
+        Err(DeviceError("stuck".into()))
+    }
+
+    fn restart(&mut self) -> Result<(), DeviceError> {
+        Err(DeviceError("jammed".into()))
+    }
+}
+
+#[test]
+fn a_device_that_cannot_flush_or_restart_faults() {
+    let fault =
+        |message: &str| FaultKind::Device { unit: DeviceUnit::Tape0, message: message.to_owned() };
+    let mut emulator = load_lines(&["HLT".to_owned()]);
+    emulator.attach(DeviceUnit::Tape0, Box::new(Stuck)).unwrap();
+    assert_eq!(step_fault(&mut emulator).kind, fault("stuck"));
+
+    let mut emulator = load_lines(&["IOC 0(0)".to_owned()]);
+    emulator.attach(DeviceUnit::Tape0, Box::new(Stuck)).unwrap();
+    emulator.reset();
+    emulator.machine_mut().memory_mut()[address(0)] = word!(+, 0, 0, 0, 0, 35);
+    assert_eq!(step_fault(&mut emulator).kind, fault("jammed"));
 }

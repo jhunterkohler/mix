@@ -2,19 +2,26 @@
 //!
 //! An [`Emulator`] executes instructions one at a time, counting the time they take. An
 //! [`Observer`] can follow what each instruction does to memory and devices.
+//!
+//! An `IN`, `OUT` or `IOC` leaves its unit busy for as long as the emulator's [`Timing`] says,
+//! and `JBUS` and `JRED` test whether it still is. Another of these instructions on a busy unit
+//! waits, and so does `HLT`, which waits for every unit.
 
 use crate::asm::{Instruction, Program};
-use crate::dev::DeviceUnit;
+use crate::dev::{Device, DeviceUnit};
 use crate::emu::execute::{Execution, indexed_address};
+use crate::emu::io::Devices;
 use crate::mem::MemoryAddress;
 use crate::num::Word;
 
 mod execute;
 mod fault;
+mod io;
 mod machine;
 mod register;
 
 pub use fault::*;
+pub use io::{Timing, WrongDeviceKind};
 pub use machine::*;
 pub use register::*;
 
@@ -61,6 +68,9 @@ pub enum IoOperation {
 
 /// Told about memory and device activity. Every method does nothing by default.
 ///
+/// The words an `IN` reads are reported as written when they reach memory, which is during the
+/// instruction that sees the unit become ready.
+///
 /// An instruction that faults or is blocked is not reported.
 pub trait Observer {
     /// An operand was read from `address`. Fetching instructions is not reported.
@@ -79,24 +89,66 @@ impl Observer for () {}
 #[derive(Debug, Default)]
 pub struct Emulator {
     machine: Machine,
+    devices: Devices,
     clock: u64,
 }
 
 impl Emulator {
-    /// Creates an emulator with zeroed memory and registers.
+    /// Creates an emulator with zeroed memory and registers, no devices, and devices that take
+    /// no time.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Resets, copies in `program` and moves to its entry point.
-    pub fn load(&mut self, program: &Program) {
-        self.machine.load_program(program);
-        self.clock = 0;
+    /// Like [`new`](Self::new), with devices that take as long as `timing` says.
+    pub fn with_timing(timing: Timing) -> Self {
+        Self { devices: Devices::new(timing), ..Self::default() }
     }
 
-    /// Returns the machine and the clock to their initial state.
+    /// Attaches `device` to `unit`, returning the device it replaces.
+    ///
+    /// The device must be of the unit's kind.
+    pub fn attach(
+        &mut self,
+        unit: DeviceUnit,
+        device: Box<dyn Device>,
+    ) -> Result<Option<Box<dyn Device>>, WrongDeviceKind> {
+        if device.kind() != unit.kind() {
+            return Err(WrongDeviceKind(device));
+        }
+
+        Ok(self.devices.replace(unit, Some(device)))
+    }
+
+    /// Removes and returns the device at `unit`. An operation pending on the unit still finishes
+    /// when it is due.
+    pub fn detach(&mut self, unit: DeviceUnit) -> Option<Box<dyn Device>> {
+        self.devices.replace(unit, None)
+    }
+
+    /// Returns whether `unit` has a device.
+    pub fn has_device(&self, unit: DeviceUnit) -> bool {
+        self.devices.has_device(unit)
+    }
+
+    /// Returns the time at which `unit` will be ready, or `None` if it is ready now.
+    pub fn busy_until(&self, unit: DeviceUnit) -> Option<u64> {
+        self.devices.busy_until(unit)
+    }
+
+    /// Resets, copies in `program` and moves to its entry point.
+    pub fn load(&mut self, program: &Program) {
+        self.reset();
+        self.machine.load_program(program);
+    }
+
+    /// Returns the machine and the clock to their initial state, drops pending operations and
+    /// restarts the devices, which stay attached.
+    ///
+    /// If a device cannot be restarted, the next instruction to use it faults.
     pub fn reset(&mut self) {
         self.machine.reset();
+        self.devices.reset();
         self.clock = 0;
     }
 
@@ -117,7 +169,8 @@ impl Emulator {
 
     /// Executes the instruction at the current location.
     ///
-    /// If it faults or is blocked, the machine and the clock are left as they were.
+    /// If it faults or is blocked, the machine, the clock and pending operations are left as they
+    /// were.
     pub fn step(&mut self) -> Result<Outcome, Fault> {
         self.step_with(&mut ())
     }
@@ -129,18 +182,31 @@ impl Emulator {
 
         let fetched_from = MemoryAddress::try_from(location)
             .map_err(|_| fault(None, None, FaultKind::LocationOutOfBounds))?;
+        if let Some(unit) = self.devices.input_using(fetched_from.into(), self.clock) {
+            let kind = FaultKind::LoadMemoryConflict(unit, fetched_from);
+            return Err(fault(None, None, kind));
+        }
         let instruction = Instruction::try_from(self.machine.memory()[fetched_from])
             .map_err(|e| fault(None, None, e.into()))?;
         let address = indexed_address(instruction, self.machine.registers())
             .ok_or_else(|| fault(Some(instruction), None, FaultKind::IndexingOverflow))?;
 
-        let (outcome, next) = Execution::new(&mut self.machine, observer, fetched_from, address)
+        let execution = Execution::new(
+            &mut self.machine,
+            &mut self.devices,
+            observer,
+            self.clock,
+            fetched_from,
+            address,
+        );
+        let (outcome, next, start) = execution
             .execute(instruction)
             .map_err(|kind| fault(Some(instruction), Some(address), kind))?;
 
         if !matches!(outcome, Outcome::Blocked { .. }) {
             self.machine.set_location(next);
-            self.clock += instruction.execution_time();
+            self.clock = start.saturating_add(instruction.execution_time());
+            self.devices.complete_due(self.clock, self.machine.memory_mut(), observer);
         }
 
         Ok(outcome)
