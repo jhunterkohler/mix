@@ -23,7 +23,7 @@ use std::str::FromStr;
 
 use thiserror::Error;
 
-use crate::emu::{IndexReg, Reg, WordReg};
+use crate::emu::{IndexReg, MachineRegisters, Reg, WordReg};
 use crate::mem::MemoryAddress;
 use crate::num::{FieldSpec, LocationCounter, Short, Word};
 use crate::symbol::{SymbolIndex, SymbolName};
@@ -547,7 +547,7 @@ impl Debugger {
 
         Ok(match node {
             Node::Number(number) => Value::number(*number),
-            Node::Register(reg) => Value::word(self.register(*reg)),
+            Node::Register(reg) => Value::word(register_word(machine.registers(), *reg)),
             Node::Symbol(name) => {
                 let value = self.symbol_value(*name).ok_or(EvalError::UndefinedSymbol(*name))?;
                 Value::number(value.into())
@@ -628,17 +628,15 @@ impl Debugger {
             }
         })
     }
+}
 
-    /// The contents of a register as a word, keeping the sign of `-0`.
-    fn register(&self, reg: Reg) -> Word {
-        let registers = self.emulator.machine().registers();
-
-        if let Ok(reg) = WordReg::try_from(reg) {
-            registers.word_reg(reg)
-        } else if let Ok(reg) = IndexReg::try_from(reg) {
-            registers.index_reg(reg).into()
-        } else {
-            registers.reg_j().into()
-        }
+/// The contents of a register as a word, keeping the sign of `-0`.
+pub(super) fn register_word(registers: &MachineRegisters, reg: Reg) -> Word {
+    if let Ok(reg) = WordReg::try_from(reg) {
+        registers.word_reg(reg)
+    } else if let Ok(reg) = IndexReg::try_from(reg) {
+        registers.index_reg(reg).into()
+    } else {
+        registers.reg_j().into()
     }
 }

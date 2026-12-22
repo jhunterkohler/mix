@@ -13,7 +13,7 @@ use crate::num::{Byte, FieldSpec, LocationCounter, Short, Word, machine};
 /// Computes M, or returns `None` if it does not fit in two bytes and a sign.
 ///
 /// A zero M has the sign of the instruction, as `ENTA` and its relatives need.
-pub(super) fn indexed_address(
+pub(crate) fn indexed_address(
     instruction: Instruction,
     registers: &MachineRegisters,
 ) -> Option<Short> {

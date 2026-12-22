@@ -9,7 +9,7 @@
 
 use crate::asm::{Instruction, Program};
 use crate::dev::{Device, DeviceUnit};
-use crate::emu::execute::{Execution, indexed_address};
+use crate::emu::execute::Execution;
 use crate::emu::io::Devices;
 use crate::mem::MemoryAddress;
 use crate::num::Word;
@@ -20,6 +20,7 @@ mod io;
 mod machine;
 mod register;
 
+pub(crate) use execute::indexed_address;
 pub use fault::*;
 pub use io::{Timing, WrongDeviceKind};
 pub use machine::*;
