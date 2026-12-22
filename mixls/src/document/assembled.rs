@@ -92,7 +92,7 @@ mod tests {
 
     fn assembled(src: &str) -> (Ast, AssembledLines) {
         let ast: Ast = src.parse().unwrap();
-        let program = assemble(&ast, src, None).unwrap();
+        let program = assemble(&ast, src, None).result.unwrap();
 
         (ast.clone(), AssembledLines::new(&program))
     }

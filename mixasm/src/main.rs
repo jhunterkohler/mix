@@ -37,7 +37,7 @@ fn do_parse(config: &Config) -> anyhow::Result<Ast> {
 }
 
 fn do_assemble(config: &Config, ast: &Ast) -> anyhow::Result<Program> {
-    assemble(ast, &config.source, Some(config.source_path_abs.clone())).map_err(|errors| {
+    assemble(ast, &config.source, Some(config.source_path_abs.clone())).result.map_err(|errors| {
         let reporter = config.make_error_reporter();
 
         for err in &errors {

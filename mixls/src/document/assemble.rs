@@ -11,7 +11,7 @@ pub struct DocumentAssemble {
 impl DocumentAssemble {
     pub fn new(uri: &lsp::Uri, text: &str, parse: &DocumentParse) -> Self {
         let path = uri.to_file_path().map(|path| path.to_path_buf());
-        let kind = mixlib::asm::assemble(parse.ast(), text, path);
+        let kind = mixlib::asm::assemble(parse.ast(), text, path).result;
 
         Self { kind }
     }

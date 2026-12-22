@@ -452,7 +452,7 @@ mod tests {
         let path = PathBuf::from("src/asm/primes.mixal");
         let src = include_str!("primes.mixal");
         let ast = Ast::from_str(src).unwrap();
-        let program = assemble(&ast, src, Some(path)).unwrap();
+        let program = assemble(&ast, src, Some(path)).result.unwrap();
 
         let mut buf = Vec::new();
         program.encode(&mut buf).unwrap();

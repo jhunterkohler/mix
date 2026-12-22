@@ -154,6 +154,49 @@ impl AssemblyError {
     }
 }
 
+/// Enum storing the kind of a likely mistake in a program that can still be assembled.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum AssemblyWarningKind {
+    /// A future reference was never defined, so `END` added a zero word for it.
+    #[error("symbol {symbol} is never defined")]
+    ImplicitSymbol {
+        /// The symbol with no definition.
+        symbol: Symbol,
+    },
+}
+
+/// A likely mistake found during assembly.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("{kind}")]
+pub struct AssemblyWarning {
+    span: Span,
+    kind: AssemblyWarningKind,
+}
+
+impl AssemblyWarning {
+    /// Returns the span of source code the warning is about.
+    pub fn span(&self) -> Span {
+        self.span
+    }
+
+    /// Returns the kind of likely mistake.
+    pub fn kind(&self) -> &AssemblyWarningKind {
+        &self.kind
+    }
+}
+
+/// What assembling a program produced.
+#[non_exhaustive]
+#[derive(Clone, Debug)]
+#[must_use]
+pub struct Assembly {
+    /// The program, or the errors that stopped it from being built.
+    pub result: Result<Program, Vec<AssemblyError>>,
+    /// Likely mistakes in source order, reported whether or not assembly succeeded.
+    pub warnings: Vec<AssemblyWarning>,
+}
+
 /// Information regarding a literal constant that needs to be updated after `END` is seen and then
 /// added to the debug info list. Used internally during assembly.
 #[derive(Debug)]
@@ -243,6 +286,8 @@ struct Assembler<'a> {
     location_counter: LocationCounter,
     /// Errors during assembly.
     errors: Vec<AssemblyError>,
+    /// Likely mistakes found during assembly.
+    warnings: Vec<AssemblyWarning>,
 }
 
 /// Hash source code for assembly.
@@ -278,6 +323,7 @@ impl<'a> Assembler<'a> {
             location_literals: Vec::default(),
             location_counter: LocationCounter::default(),
             errors: Vec::default(),
+            warnings: Vec::default(),
         }
     }
 
@@ -416,29 +462,39 @@ impl<'a> Assembler<'a> {
     }
 
     /// One time assemble given the `Assembler`'s configuration.
-    fn assemble(mut self) -> Result<Program, Vec<AssemblyError>> {
+    fn assemble(mut self) -> Assembly {
+        let outcome = self.assemble_lines();
+
+        let mut warnings = mem::take(&mut self.warnings);
+        warnings.sort_by_key(|warning| warning.span.start);
+
+        let result = match outcome {
+            Some(entry_point) => Ok(self.finish_with_no_errors(entry_point)),
+            None => Err(self.errors),
+        };
+
+        Assembly { result, warnings }
+    }
+
+    /// Assemble every line. Returns the entry point if there were no errors.
+    fn assemble_lines(&mut self) -> Option<MemoryAddress> {
         let mut lines = self.ast.lines();
 
         while !lines.is_empty() {
             if self.entry_point.is_some() {
                 self.err_code_after_end(lines);
-                return Err(self.errors);
+                return None;
             }
 
             self.assemble_line(&lines[0]);
             lines = &lines[1..];
         }
 
-        match self.entry_point {
-            Some(entry_point) if self.errors.is_empty() => {
-                Ok(self.finish_with_no_errors(entry_point))
-            }
-            Some(_) => Err(self.errors),
-            None => {
-                self.err_no_entry_point();
-                Err(self.errors)
-            }
+        if self.entry_point.is_none() {
+            self.err_no_entry_point();
         }
+
+        self.entry_point.filter(|_| self.errors.is_empty())
     }
 
     /// Finish assembly by building the output `Program` once we are sure that no errors have
@@ -673,6 +729,12 @@ impl<'a> Assembler<'a> {
             for insert in inserts {
                 references.push(insert.reference);
                 self.fixup_insert(&insert.pos, value);
+            }
+
+            if let Some(span) = references.iter().copied().min_by_key(|span| span.start) {
+                let kind = AssemblyWarningKind::ImplicitSymbol { symbol };
+
+                self.warnings.push(AssemblyWarning { span, kind });
             }
 
             let debug_info = SymbolDebugInfo { definition: None, symbol, references, value };
@@ -954,11 +1016,7 @@ impl<'a> Assembler<'a> {
     }
 }
 
-pub fn assemble(
-    ast: &Ast,
-    source: &str,
-    source_path: Option<PathBuf>,
-) -> Result<Program, Vec<AssemblyError>> {
+pub fn assemble(ast: &Ast, source: &str, source_path: Option<PathBuf>) -> Assembly {
     Assembler::new(ast, source, source_path).assemble()
 }
 
@@ -997,7 +1055,7 @@ mod tests {
         let ast = Ast::from_str(src).unwrap();
 
         assert_eq!(
-            assemble(&ast, src, None),
+            assemble(&ast, src, None).result,
             Err(vec![AssemblyError {
                 span: Span::empty(src.len()),
                 kind: AssemblyErrorKind::NoEntryPoint
@@ -1011,7 +1069,7 @@ mod tests {
         let ast = Ast::from_str(src).unwrap();
 
         assert_eq!(
-            assemble(&ast, src, None),
+            assemble(&ast, src, None).result,
             Err(vec![AssemblyError {
                 span: Span::from(21..34),
                 kind: AssemblyErrorKind::CodeAfterEnd
@@ -1026,7 +1084,7 @@ mod tests {
         let value = make_word(7);
 
         assert_eq!(
-            assemble(&ast, src, None),
+            assemble(&ast, src, None).result,
             Err(vec![AssemblyError {
                 span: Span::from(6..8),
                 kind: AssemblyErrorKind::InvalidIndex { value }
@@ -1044,7 +1102,7 @@ mod tests {
             let value = make_word(value);
 
             assert_eq!(
-                assemble(&ast, src, None),
+                assemble(&ast, src, None).result,
                 Err(vec![AssemblyError {
                     span,
                     kind: AssemblyErrorKind::InvalidField { op: Op::ADD, value }
@@ -1059,7 +1117,7 @@ mod tests {
         let ast = Ast::from_str(src).unwrap();
 
         assert_eq!(
-            assemble(&ast, src, None),
+            assemble(&ast, src, None).result,
             Err(vec![AssemblyError {
                 span: Span::from(7..8),
                 kind: AssemblyErrorKind::UndefinedSymbol { symbol: make_nonlocal("L") }
@@ -1073,7 +1131,7 @@ mod tests {
         let ast = Ast::from_str(src).unwrap();
 
         assert_eq!(
-            assemble(&ast, src, None),
+            assemble(&ast, src, None).result,
             Err(vec![AssemblyError {
                 span: Span::from(5..15),
                 kind: AssemblyErrorKind::NumberOutOfRange { number: 9999999999 }
@@ -1087,7 +1145,7 @@ mod tests {
         let ast = Ast::from_str(src).unwrap();
 
         assert_eq!(
-            assemble(&ast, src, None),
+            assemble(&ast, src, None).result,
             Err(vec![AssemblyError {
                 span: Span::from(7..10),
                 kind: AssemblyErrorKind::FieldOutOfRange { value: make_word(7) }
@@ -1101,7 +1159,7 @@ mod tests {
         let ast = Ast::from_str(src).unwrap();
 
         assert_eq!(
-            assemble(&ast, src, None),
+            assemble(&ast, src, None).result,
             Err(vec![AssemblyError {
                 span: Span::from(8..9),
                 kind: AssemblyErrorKind::RedefinedNonLocalSymbol {
@@ -1118,7 +1176,7 @@ mod tests {
         let ast = Ast::from_str(src).unwrap();
 
         assert_eq!(
-            assemble(&ast, src, None),
+            assemble(&ast, src, None).result,
             Err(vec![AssemblyError {
                 span: Span::from(27..33),
                 kind: AssemblyErrorKind::MultipleDataAtAddress {
@@ -1135,7 +1193,7 @@ mod tests {
         let ast = Ast::from_str(src).unwrap();
 
         assert_eq!(
-            assemble(&ast, src, None),
+            assemble(&ast, src, None).result,
             Err(vec![AssemblyError {
                 span: Span::from(24..30),
                 kind: AssemblyErrorKind::MultipleDataAtAddress {
@@ -1152,7 +1210,7 @@ mod tests {
         let ast = Ast::from_str(src).unwrap();
 
         assert_eq!(
-            assemble(&ast, src, None),
+            assemble(&ast, src, None).result,
             Err(vec![AssemblyError {
                 span: Span::from(6..12),
                 kind: AssemblyErrorKind::InvalidLocation { value: make_word(100000) }
@@ -1166,7 +1224,7 @@ mod tests {
         let ast = Ast::from_str(src).unwrap();
 
         assert_eq!(
-            assemble(&ast, src, None),
+            assemble(&ast, src, None).result,
             Err(vec![AssemblyError {
                 span: Span::from(5..9),
                 kind: AssemblyErrorKind::InvalidEntryPoint { value: make_word(4001) }
@@ -1180,7 +1238,7 @@ mod tests {
         let ast = Ast::from_str(src).unwrap();
 
         assert_eq!(
-            assemble(&ast, src, None),
+            assemble(&ast, src, None).result,
             Err(vec![AssemblyError {
                 span: Span::from(11..17),
                 kind: AssemblyErrorKind::LocationIsInvalidAddress {
@@ -1196,7 +1254,7 @@ mod tests {
         let ast = Ast::from_str(src).unwrap();
 
         assert_eq!(
-            assemble(&ast, src, None),
+            assemble(&ast, src, None).result,
             Err(vec![AssemblyError {
                 span: Span::from(18..25),
                 kind: AssemblyErrorKind::LocationCounterOverflow
@@ -1209,7 +1267,7 @@ mod tests {
         // DIV has opcode 4.
         let src = " DIV -1,2(3)\n END 0";
         let ast = Ast::from_str(src).unwrap();
-        let program = assemble(&ast, src, None).unwrap();
+        let program = assemble(&ast, src, None).result.unwrap();
         let bytes = make_bytes([0, 1, 2, 3, 4]);
         let word = Word::from_sign_bytes(Sign::Minus, bytes);
 
@@ -1224,7 +1282,7 @@ mod tests {
         // MOVE has opcode 7.
         let src = " MOVE =123=,3(4)\n NOP 0\n END 0";
         let ast = Ast::from_str(src).unwrap();
-        let program = assemble(&ast, src, None).unwrap();
+        let program = assemble(&ast, src, None).result.unwrap();
         let bytes0 = make_bytes([0, 2, 3, 4, 7]);
         let word0 = Word::from_sign_bytes(Sign::Plus, bytes0);
         let word1 = Word::POS_ZERO;
@@ -1250,7 +1308,7 @@ mod tests {
         // MOVE has opcode 7.
         let src = " MOVE L,3(4)\nL EQU 2\n END 0";
         let ast = Ast::from_str(src).unwrap();
-        let program = assemble(&ast, src, None).unwrap();
+        let program = assemble(&ast, src, None).result.unwrap();
         let bytes0 = make_bytes([0, 2, 3, 4, 7]);
         let word0 = Word::from_sign_bytes(Sign::Plus, bytes0);
 
@@ -1278,7 +1336,7 @@ mod tests {
             (" MOVE L,3(4)\n END 0", None),
         ] {
             let ast = Ast::from_str(src).unwrap();
-            let program = assemble(&ast, src, None).unwrap();
+            let program = assemble(&ast, src, None).result.unwrap();
             let bytes0 = make_bytes([0, 1, 3, 4, 7]);
             let word0 = Word::from_sign_bytes(Sign::Plus, bytes0);
 
@@ -1306,7 +1364,7 @@ mod tests {
     fn assemble_ok_equ() {
         let src = "L EQU 123\n END 0";
         let ast = Ast::from_str(src).unwrap();
-        let program = assemble(&ast, src, None).unwrap();
+        let program = assemble(&ast, src, None).result.unwrap();
 
         assert_eq!(
             program.debug_info.symbols,
@@ -1334,7 +1392,7 @@ mod tests {
             END 0
         ";
         let ast = Ast::from_str(src).unwrap();
-        let program = assemble(&ast, src, None).unwrap();
+        let program = assemble(&ast, src, None).result.unwrap();
         let [w1, w2, w3, w4] = [1, 2, 3, 4].map(make_word);
         let [m1000, m2000] = [1000, 2000].map(|v| MemoryAddress::try_from(v).unwrap());
 
@@ -1351,7 +1409,7 @@ mod tests {
     fn assemble_ok_con() {
         let src = " ORIG 1000\n CON 123\n END 0";
         let ast = Ast::from_str(src).unwrap();
-        let program = assemble(&ast, src, None).unwrap();
+        let program = assemble(&ast, src, None).result.unwrap();
         let address = MemoryAddress::try_from(1000).unwrap();
         let value = make_word(123);
 
@@ -1367,7 +1425,7 @@ mod tests {
     fn assemble_ok_alf() {
         let src = " ORIG 1000\n ALF \"ABCDE\"\n END 0";
         let ast = Ast::from_str(src).unwrap();
-        let program = assemble(&ast, src, None).unwrap();
+        let program = assemble(&ast, src, None).result.unwrap();
         let address = MemoryAddress::try_from(1000).unwrap();
         let bytes = make_bytes([1, 2, 3, 4, 5]);
         let value = Word::from_sign_bytes(Sign::Plus, bytes);
@@ -1386,7 +1444,7 @@ mod tests {
         // 64440 = 0b1111_101110_111000 3000 = 0b101110_111000
         let src = " END -64440";
         let ast = Ast::from_str(src).unwrap();
-        let program = assemble(&ast, src, None).unwrap();
+        let program = assemble(&ast, src, None).result.unwrap();
         let entry_point = MemoryAddress::try_from(3000).unwrap();
 
         assert_eq!(program.entry_point, entry_point);
@@ -1404,7 +1462,7 @@ mod tests {
             (" ADD L1\n ADD L\nL END 0", 3),
         ] {
             let ast = Ast::from_str(src).unwrap();
-            let program = assemble(&ast, src, None).unwrap();
+            let program = assemble(&ast, src, None).result.unwrap();
             let symbols = &program.debug_info.symbols;
             let mut l_value = symbols
                 .iter()
@@ -1420,7 +1478,7 @@ mod tests {
     fn assemble_ok_redefine_local_symbols() {
         let src = "1H CON 0\n ADD 1F\n1H CON 1B\n END 0";
         let ast = Ast::from_str(src).unwrap();
-        let program = assemble(&ast, src, None).unwrap();
+        let program = assemble(&ast, src, None).result.unwrap();
         let w2 = make_word(2);
 
         assert_eq!(
@@ -1475,7 +1533,7 @@ mod tests {
         ] {
             let src = format!("L EQU {expr}\n END 0");
             let ast = Ast::from_str(&src).unwrap();
-            let program = assemble(&ast, &src, None).unwrap();
+            let program = assemble(&ast, &src, None).result.unwrap();
             let value = make_word(value);
             let symbol_values: Vec<_> =
                 program.debug_info.symbols.iter().map(|info| info.value).collect();
@@ -1488,7 +1546,7 @@ mod tests {
     fn assemble_ok_location_literal_debug_info() {
         let src = " ORIG 2000\n CON *\n END 0";
         let ast = Ast::from_str(src).unwrap();
-        let program = assemble(&ast, src, None).unwrap();
+        let program = assemble(&ast, src, None).result.unwrap();
 
         dbg!(ast);
 
@@ -1504,7 +1562,7 @@ mod tests {
     fn assemble_instruction(src: &str) -> Instruction {
         let src = format!("{src}\n END 0");
         let ast = Ast::from_str(&src).unwrap();
-        let program = assemble(&ast, &src, None).unwrap();
+        let program = assemble(&ast, &src, None).result.unwrap();
 
         Instruction::try_from(program.sections[0].data[0]).unwrap()
     }
@@ -1575,7 +1633,7 @@ mod tests {
         ];
         let src = include_str!("primes.mixal");
         let ast = Ast::from_str(src).unwrap();
-        let program = assemble(&ast, src, None).unwrap();
+        let program = assemble(&ast, src, None).result.unwrap();
         let code =
             program.sections.iter().find(|section| section.address.to_usize() == 3000).unwrap();
         let actual: Vec<_> = code
@@ -1608,7 +1666,7 @@ mod tests {
         ] {
             let src = format!(" ORIG 100\n{src}\n END 100");
             let ast = Ast::from_str(&src).unwrap();
-            let program = assemble(&ast, &src, None).unwrap();
+            let program = assemble(&ast, &src, None).result.unwrap();
             let word = program.sections[0].data[0];
             let inst = Instruction::try_from(word).unwrap();
 
@@ -1621,7 +1679,7 @@ mod tests {
     fn assemble_error_kinds(src: &str) -> Vec<AssemblyErrorKind> {
         let ast = Ast::from_str(src).unwrap();
 
-        assemble(&ast, src, None).unwrap_err().into_iter().map(|error| error.kind).collect()
+        assemble(&ast, src, None).result.unwrap_err().into_iter().map(|error| error.kind).collect()
     }
 
     #[test]
@@ -1701,7 +1759,7 @@ mod tests {
             let value = make_word(value);
 
             assert_eq!(
-                assemble(&ast, src, None),
+                assemble(&ast, src, None).result,
                 Err(vec![AssemblyError {
                     span,
                     kind: AssemblyErrorKind::InvalidAddress { value }
@@ -1719,7 +1777,7 @@ mod tests {
             let kind = AssemblyErrorKind::InvalidAddress { value: make_word(value) };
 
             assert_eq!(
-                assemble(&ast, &src, None),
+                assemble(&ast, &src, None).result,
                 Err([Span::from(5..6), Span::from(12..13)]
                     .map(|span| AssemblyError { span, kind: kind.clone() })
                     .to_vec()),
@@ -1768,7 +1826,7 @@ mod tests {
             let ast = Ast::from_str(src).unwrap();
 
             assert_eq!(
-                assemble(&ast, src, None),
+                assemble(&ast, src, None).result,
                 Err(vec![AssemblyError { span, kind: AssemblyErrorKind::DivisionByZero }]),
                 "{src}"
             );
@@ -1788,7 +1846,7 @@ mod tests {
             };
 
             assert_eq!(
-                assemble(&ast, &src, None),
+                assemble(&ast, &src, None).result,
                 Err(vec![AssemblyError { span: Span::from(5..5 + expr.len()), kind }]),
                 "{src}"
             );
@@ -1820,7 +1878,7 @@ mod tests {
         {
             let src = format!(" CON {expr}\n END 0");
             let ast = Ast::from_str(&src).unwrap();
-            let program = assemble(&ast, &src, None).unwrap();
+            let program = assemble(&ast, &src, None).result.unwrap();
 
             assert_eq!(program.sections[0].data, [make_word(value)], "{src}");
         }
@@ -1840,7 +1898,7 @@ mod tests {
         ] {
             let src = format!(" ORIG 100\n{src}\n END 0");
             let ast = Ast::from_str(&src).unwrap();
-            let program = assemble(&ast, &src, None).unwrap();
+            let program = assemble(&ast, &src, None).result.unwrap();
             let words: Vec<_> = program
                 .sections
                 .iter()
@@ -1871,7 +1929,7 @@ mod tests {
         // The self-reference inserts no word before the `END` location.
         let src = "L JMP L\nE END 0";
         let ast = Ast::from_str(src).unwrap();
-        let program = assemble(&ast, src, None).unwrap();
+        let program = assemble(&ast, src, None).result.unwrap();
         let symbols = &program.debug_info.symbols;
         let end = symbols.iter().find(|s| s.symbol == make_nonlocal("E")).unwrap();
 
@@ -1927,7 +1985,7 @@ mod tests {
         ] {
             let src = format!("{src}\n END 0");
             let ast = Ast::from_str(&src).unwrap();
-            let program = assemble(&ast, &src, None).unwrap();
+            let program = assemble(&ast, &src, None).result.unwrap();
             let word = program.sections[0].data[offset];
             let inst = Instruction::try_from(word).unwrap();
 
@@ -1972,13 +2030,13 @@ mod tests {
 
                 match Instruction::try_from(word) {
                     Ok(inst) => {
-                        let program = assemble(&ast, &src, None).unwrap();
+                        let program = assemble(&ast, &src, None).result.unwrap();
                         let data = program.sections[0].data[0];
 
                         assert_eq!(Instruction::try_from(data), Ok(inst), "{src}");
                     }
                     Err(_) => {
-                        assert!(assemble(&ast, &src, None).is_err(), "{src}");
+                        assert!(assemble(&ast, &src, None).result.is_err(), "{src}");
                     }
                 }
             }
@@ -1992,7 +2050,7 @@ mod tests {
         let [lf, crlf] = [lf, crlf].map(|src| {
             let ast = Ast::from_str(&src).unwrap();
 
-            assemble(&ast, &src, None).unwrap()
+            assemble(&ast, &src, None).result.unwrap()
         });
 
         assert_eq!(crlf.entry_point, lf.entry_point);
@@ -2078,5 +2136,43 @@ mod tests {
             assert_error(&kind);
             assert_eq!(kind.to_string(), message);
         }
+    }
+
+    fn warnings(src: &str) -> Vec<(AssemblyWarningKind, &str)> {
+        let ast = Ast::from_str(src).unwrap();
+
+        assemble(&ast, src, None)
+            .warnings
+            .into_iter()
+            .map(|w| (w.kind().clone(), &src[w.span().start..w.span().end]))
+            .collect()
+    }
+
+    #[test]
+    fn warns_about_a_symbol_that_is_never_defined() {
+        let symbol = make_nonlocal("VALEU");
+
+        assert_eq!(
+            warnings(" LDA VALEU\n STA VALEU\n END 0\n"),
+            [(AssemblyWarningKind::ImplicitSymbol { symbol }, "VALEU")]
+        );
+        assert_eq!(
+            warnings(" JMP 3F\n END 0\n"),
+            [(AssemblyWarningKind::ImplicitSymbol { symbol: make_local(3) }, "3F")]
+        );
+        assert_eq!(warnings(" LDA X\nX CON 1\n END 0\n"), []);
+    }
+
+    #[test]
+    fn warnings_are_reported_in_source_order_and_alongside_errors() {
+        let src = " LDA B\n LDA A\n LDA 1,7\n END 0\n";
+        let ast = Ast::from_str(src).unwrap();
+        let assembly = assemble(&ast, src, None);
+
+        assert!(assembly.result.is_err());
+
+        let spans: Vec<_> = warnings(src).into_iter().map(|(_, text)| text).collect();
+
+        assert_eq!(spans, ["B", "A"]);
     }
 }

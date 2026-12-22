@@ -20,7 +20,7 @@
 //! assert_eq!(explanation.labels[0].text, "not expected here");
 //! ```
 
-use crate::asm::{AssemblyError, AssemblyErrorKind};
+use crate::asm::{AssemblyError, AssemblyErrorKind, AssemblyWarning, AssemblyWarningKind};
 use crate::ast::{ParseError, ParseErrorKind};
 use crate::num::Word;
 use crate::source::Span;
@@ -390,6 +390,21 @@ impl AssemblyError {
     }
 }
 
+impl AssemblyWarning {
+    /// Explains this warning. `src` is the source that was assembled.
+    pub fn explain(&self, _src: &str) -> Explanation {
+        let span = self.span();
+
+        match self.kind() {
+            AssemblyWarningKind::ImplicitSymbol { symbol } => {
+                Explanation::new("implicit-symbol", format!("symbol `{symbol}` is never defined"))
+                    .primary(span, "a word holding zero is added for it at `END`")
+                    .help("check the spelling, or define the symbol with a label in column one")
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 #[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
@@ -411,6 +426,7 @@ mod tests {
         let ast = Ast::from_str(src).expect("source should parse");
 
         assemble(&ast, src, None)
+            .result
             .expect_err("source should fail to assemble")
             .iter()
             .map(|err| err.explain(src))

@@ -105,6 +105,7 @@ mod tests {
         let ast = Ast::from_str(src).expect("source should parse");
 
         assemble(&ast, src, None)
+            .result
             .expect_err("source should fail to assemble")
             .iter()
             .map(|err| reporter.render_assembly_error(err))

@@ -133,7 +133,7 @@ mod tests {
 
     fn summarize(src: &str) -> String {
         let ast = Ast::from_str(src).unwrap();
-        let program = assemble(&ast, src, None).unwrap();
+        let program = assemble(&ast, src, None).result.unwrap();
 
         Summary::new(&program).to_string()
     }
