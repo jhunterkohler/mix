@@ -173,6 +173,18 @@ pub enum AssemblyWarningKind {
     /// A `+`, `-`, `*` or `:` result did not fit in a word, so digits were lost.
     #[error("arithmetic overflow")]
     ArithmeticOverflow,
+    /// The value after `END` had a minus sign or nonzero upper bytes, which the entry point drops.
+    #[error("entry point {entry_point} drops part of the value after END")]
+    EntryPointTruncated {
+        /// The address execution starts at.
+        entry_point: u16,
+    },
+    /// No line puts a word at the entry point.
+    #[error("nothing is assembled at the entry point {entry_point}")]
+    EmptyEntryPoint {
+        /// The address execution starts at.
+        entry_point: u16,
+    },
 }
 
 /// A likely mistake found during assembly.
@@ -275,6 +287,8 @@ struct Assembler<'a> {
     sections: Vec<ProgramSection>,
     /// If this is `None`, then `END` has not yet been seen.
     entry_point: Option<MemoryAddress>,
+    /// The span of the value after `END`.
+    entry_point_span: Span,
     /// Inactive defined symbols.
     inactive_symbols: Vec<SymbolDebugInfo>,
     /// Active defined symbols.
@@ -324,6 +338,7 @@ impl<'a> Assembler<'a> {
             source_map: FxHashMap::default(),
             sections: vec![ProgramSection { address: MemoryAddress::default(), data: Vec::new() }],
             entry_point: Option::default(),
+            entry_point_span: Span::empty(0),
             inactive_symbols: Vec::default(),
             active_symbols: FxHashMap::default(),
             future_ref_inserts: FxHashMap::default(),
@@ -476,6 +491,16 @@ impl<'a> Assembler<'a> {
     /// One time assemble given the `Assembler`'s configuration.
     fn assemble(mut self) -> Assembly {
         let outcome = self.assemble_lines();
+
+        // After an error, words that belong in memory may be missing.
+        if let Some(entry_point) = outcome
+            && !self.source_map.contains_key(&entry_point)
+        {
+            let kind =
+                AssemblyWarningKind::EmptyEntryPoint { entry_point: entry_point.to_usize() as u16 };
+
+            self.warnings.push(AssemblyWarning { span: self.entry_point_span, kind });
+        }
 
         let mut warnings = mem::take(&mut self.warnings);
         warnings.sort_by_key(|warning| warning.span.start);
@@ -691,7 +716,8 @@ impl<'a> Assembler<'a> {
     /// Assemble the line given it uses the `END` operation.
     fn assemble_end(&mut self, line: &Line, w_value: &WValue) {
         // Calculate the entry point: the (4:5) of the w-value.
-        let [.., b4, b5] = self.eval_w_value(w_value).unwrap_or_default().bytes();
+        let value = self.eval_w_value(w_value).unwrap_or_default();
+        let [.., b4, b5] = value.bytes();
 
         let entry_word =
             Word::from_sign_bytes(Sign::Plus, [Byte::MIN, Byte::MIN, Byte::MIN, b4, b5]);
@@ -701,7 +727,18 @@ impl<'a> Assembler<'a> {
             MemoryAddress::MIN
         });
 
+        let dropped_bytes = value.bytes()[..3].iter().any(|byte| *byte != Byte::MIN);
+
+        if dropped_bytes || (value.sign() == Sign::Minus && !value.is_zero()) {
+            let kind = AssemblyWarningKind::EntryPointTruncated {
+                entry_point: entry_point.to_usize() as u16,
+            };
+
+            self.warnings.push(AssemblyWarning { span: w_value.span(), kind });
+        }
+
         self.entry_point = Some(entry_point);
+        self.entry_point_span = w_value.span();
 
         // Symbol gets the first location after inserted words. This must be done before insertions
         // because existing future references may refer to this symbol.
@@ -2261,5 +2298,27 @@ mod tests {
         }
 
         assert_eq!(warnings(" CON 1073741823+0\n CON 1//2\n CON 7/2\n END 0\n"), []);
+    }
+
+    #[test]
+    fn warns_when_the_entry_point_drops_part_of_the_value() {
+        let truncated = AssemblyWarningKind::EntryPointTruncated { entry_point: 0 };
+
+        // 262144 is 1 in byte (2:2).
+        assert_eq!(warnings(" HLT\n END 262144\n"), [(truncated.clone(), "262144")]);
+        assert_eq!(
+            warnings(" ORIG 5\n HLT\n END -5\n"),
+            [(AssemblyWarningKind::EntryPointTruncated { entry_point: 5 }, "-5")]
+        );
+        assert_eq!(warnings(" HLT\n END -0\n"), []);
+    }
+
+    #[test]
+    fn warns_when_nothing_is_assembled_at_the_entry_point() {
+        let empty = AssemblyWarningKind::EmptyEntryPoint { entry_point: 100 };
+
+        assert_eq!(warnings(" HLT\n END 100\n"), [(empty, "100")]);
+        // Words added by `END` count.
+        assert_eq!(warnings(" ORIG 1\n LDA =3=\n END 2\n"), []);
     }
 }

@@ -410,6 +410,18 @@ impl AssemblyWarning {
                     .primary(span, "only the low five bytes are kept")
                     .note(format!("the largest value a word can hold is {}", Word::MAX))
             }
+            AssemblyWarningKind::EntryPointTruncated { entry_point } => Explanation::new(
+                "entry-point-truncated",
+                "the entry point drops part of this value",
+            )
+            .primary(span, format!("execution starts at {entry_point}"))
+            .note("the entry point is the (4:5) field of the value after `END`"),
+            AssemblyWarningKind::EmptyEntryPoint { entry_point } => Explanation::new(
+                "empty-entry-point",
+                format!("nothing is assembled at the entry point {entry_point}"),
+            )
+            .primary(span, "execution starts here")
+            .help("give `END` the label of the first instruction"),
         }
     }
 }
