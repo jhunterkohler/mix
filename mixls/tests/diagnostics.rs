@@ -149,3 +149,17 @@ async fn stale_changes_do_not_publish() {
     // The next publication is for version 6, not the outdated change.
     assert_eq!(diagnostics(&mut client).await["version"], 6);
 }
+
+#[tokio::test]
+async fn assembler_warnings_are_published_as_warnings() {
+    let mut client = client(true).await;
+    client.open(URI, 1, " LDA VALEU\n END 0\n").await;
+
+    let published = diagnostics(&mut client).await;
+    let diags = published["diagnostics"].as_array().unwrap();
+
+    assert_eq!(diags.len(), 1, "{published}");
+    assert_eq!(diags[0]["code"], "implicit-symbol");
+    assert_eq!(diags[0]["severity"], 2);
+    assert_eq!(diags[0]["range"]["start"], json!({ "line": 0, "character": 5 }));
+}

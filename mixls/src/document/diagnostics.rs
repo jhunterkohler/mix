@@ -88,20 +88,31 @@ impl Factory<'_> {
             let mut diagnostics: Vec<_> = match self.assemble.kind() {
                 Ok(_) => Vec::new(),
                 Err(errors) => {
-                    errors.iter().map(|err| self.entry(&err.explain(self.text))).collect()
+                    errors.iter().map(|err| self.error(&err.explain(self.text))).collect()
                 }
             };
 
+            diagnostics.extend(self.assemble.warnings().iter().map(|warning| {
+                self.entry(&warning.explain(self.text), lsp::DiagnosticSeverity::WARNING)
+            }));
             diagnostics.extend(self.unused_symbols());
             diagnostics
         } else {
-            self.parse.errors().iter().map(|err| self.entry(&err.explain(self.text))).collect()
+            self.parse.errors().iter().map(|err| self.error(&err.explain(self.text))).collect()
         };
 
         DocumentDiagnostics { uri, diagnostics }
     }
 
-    fn entry(&self, explanation: &Explanation) -> DocumentDiagnosticEntry {
+    fn error(&self, explanation: &Explanation) -> DocumentDiagnosticEntry {
+        self.entry(explanation, lsp::DiagnosticSeverity::ERROR)
+    }
+
+    fn entry(
+        &self,
+        explanation: &Explanation,
+        severity: lsp::DiagnosticSeverity,
+    ) -> DocumentDiagnosticEntry {
         let primary = explanation.labels.iter().find(|label| label.primary);
         let range = primary.map_or_else(
             // Errors about the whole program, like a missing entry point, go on the first line.
@@ -140,7 +151,7 @@ impl Factory<'_> {
 
         DocumentDiagnosticEntry {
             range,
-            severity: lsp::DiagnosticSeverity::ERROR,
+            severity,
             code: explanation.code,
             message,
             related,
