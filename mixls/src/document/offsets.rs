@@ -8,21 +8,35 @@ pub struct DocumentOffsets {
     len: usize,
     /// For each line, the offset just past its last character, excluding the line terminator.
     content_ends: Vec<usize>,
+    /// The positions, as line and UTF-16 column, that fall between the two halves of a character.
+    /// In order.
+    inside_chars: Vec<(u32, u32)>,
 }
 
 impl DocumentOffsets {
     pub fn new(text: &str) -> Self {
         let mut content_ends = Vec::new();
+        let mut inside_chars = Vec::new();
         let mut start = 0;
 
-        for line in text.split('\n') {
+        for (lineno, line) in (0..).zip(text.split('\n')) {
+            let mut column = 0;
+
+            for c in line.chars() {
+                if c.len_utf16() == 2 {
+                    inside_chars.push((lineno, column + 1));
+                }
+
+                column += c.len_utf16() as u32;
+            }
+
             let content = line.strip_suffix('\r').unwrap_or(line);
 
             content_ends.push(start + content.len());
             start += line.len() + 1;
         }
 
-        Self { index: LineIndex::new(text), len: text.len(), content_ends }
+        Self { index: LineIndex::new(text), len: text.len(), content_ends, inside_chars }
     }
 
     /// Converts a position to a byte offset. A column past the end of its line clamps to the end of
@@ -38,9 +52,13 @@ impl DocumentOffsets {
             return Some(line_end);
         }
 
+        // A position inside a character means the start of it: an offset must not split one.
+        let inside_char = self.inside_chars.binary_search(&(pos.line, pos.character)).is_ok();
+        let col = pos.character - u32::from(inside_char);
+
         let offset = self
             .index
-            .to_utf8(WideEncoding::Utf16, WideLineCol { col: pos.character, line: pos.line })
+            .to_utf8(WideEncoding::Utf16, WideLineCol { col, line: pos.line })
             .and_then(|line_col| self.index.offset(line_col))
             .map_or(line_end, usize::from);
 

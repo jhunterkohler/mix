@@ -334,3 +334,17 @@ async fn code_lenses_count_references_when_enabled() {
         [(0, "2 references".to_string()), (3, "1 reference".to_string())]
     );
 }
+
+/// Positions count UTF-16 units, so one can fall between the two halves of a character.
+#[tokio::test]
+async fn a_position_inside_a_character_is_answered() {
+    let mut client = open("           LDA  \u{1F600}\n", Value::Null).await;
+
+    for method in ["textDocument/completion", "textDocument/signatureHelp"] {
+        // 16 is just before the character, and 17 is inside it.
+        let inside = client.at(method, URI, 0, 17).await;
+        let before = client.at(method, URI, 0, 16).await;
+
+        assert_eq!(inside, before, "{method}");
+    }
+}
