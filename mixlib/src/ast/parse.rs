@@ -585,7 +585,8 @@ impl<'a> Parser<'a> {
         if let Some(c_span) = bad_char {
             let kind = ParseErrorKind::InvalidAlfStringBadChar(c_span);
             Err(ParseError { span, kind })
-        } else if span.len() > 7 {
+        } else if self.src[span].chars().count() > 7 {
+            // Five characters and two quotes. Some characters take more than one byte.
             let kind = ParseErrorKind::InvalidAlfStringTooLong;
             Err(ParseError { span, kind })
         } else {
@@ -1462,6 +1463,19 @@ mod tests {
                 span: Span::from(0..8),
                 kind: ParseErrorKind::InvalidAlfStringTooLong
             })
+        );
+    }
+
+    /// The limit is five characters, however many bytes they take in the source.
+    #[test]
+    fn parser_parse_alf_string_multibyte_chars() {
+        assert!(Parser::new("\"\u{394}\u{3a3}\u{3a0}  \"").parse_alf_string().is_ok());
+        assert!(Parser::new("\"\u{394}\u{394}\u{394}\u{394}\u{394}\"").parse_alf_string().is_ok());
+        assert_eq!(
+            Parser::new("\"\u{394}\u{394}\u{394}\u{394}\u{394}\u{394}\"")
+                .parse_alf_string()
+                .map_err(|err| err.kind),
+            Err(ParseErrorKind::InvalidAlfStringTooLong)
         );
     }
 
