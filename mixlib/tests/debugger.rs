@@ -3,13 +3,15 @@
 use mixlib::asm::{Program, assemble};
 use mixlib::ast::Ast;
 use mixlib::debug::{
-    BreakpointError, BreakpointId, BreakpointSpec, Debugger, Direction, Location, Options,
-    ResolveError, Resolved, Resume, Stop,
+    BreakpointError, BreakpointId, BreakpointSpec, Debugger, Direction, EvalError, Expression,
+    Format, Location, Options, Place, ResolveError, Resolved, Resume, Stop, Value, format_word,
 };
 use mixlib::dev::{DeviceUnit, InputQueue, SharedBuffer, Terminal};
-use mixlib::emu::{Emulator, IndexReg};
+use mixlib::emu::{Emulator, IndexReg, Reg};
 use mixlib::mem::MemoryAddress;
+use mixlib::num::Word;
 use mixlib::symbol::{SymbolIndex, SymbolName};
+use mixlib::{field, word};
 
 const LOOP: &str = "\
 * count to three
@@ -500,4 +502,339 @@ fn a_fault_stops_the_program() {
 
 fn unit(number: usize) -> DeviceUnit {
     DeviceUnit::from_usize(number).unwrap()
+}
+
+/// `LOOP` stopped before `CMP1` on its second time around, so that X and rI1 are both 2.
+fn stopped_loop() -> Debugger {
+    let mut debugger = debugger(LOOP);
+    add(&mut debugger, "7");
+    fired(resume(&mut debugger));
+    fired(resume(&mut debugger));
+    debugger
+}
+
+fn evaluate(debugger: &Debugger, text: &str) -> Result<Value, EvalError> {
+    debugger.evaluate(&text.parse()?)
+}
+
+fn number(debugger: &Debugger, text: &str) -> i64 {
+    evaluate(debugger, text).unwrap_or_else(|error| panic!("{text}: {error}")).number
+}
+
+fn assign(debugger: &mut Debugger, place: &str, value: Word) -> Result<(), EvalError> {
+    let place = debugger.place(place)?;
+    debugger.assign(&place, value)
+}
+
+#[test]
+fn expressions_evaluate() {
+    let debugger = stopped_loop();
+    let clock = i64::try_from(debugger.emulator().clock()).unwrap();
+
+    let cases = [
+        ("X", 100),
+        ("[X]", 2),
+        ("[X]+rI1*2", 6),
+        ("-[X]", -2),
+        ("[X](0:0)", 0),
+        ("[X](0:5)", 2),
+        ("rI1==2 && [X]<3", 1),
+        ("!(1||0)", 0),
+        ("1B", 3001),
+        ("loc", 3003),
+        ("clock", clock),
+        ("ov", 0),
+        // Set by the first time around.
+        ("ci", -1),
+        ("START", 3000),
+        ("[START](0:2)", 0),
+        ("[[X]-2+X]", 2),
+        (" 10 - 3 - 2 ", 5),
+        ("2+3*4", 14),
+        ("(2+3)*4", 20),
+        ("-7/2", -3),
+        ("--3", 3),
+        ("!5", 0),
+        ("!0", 1),
+        ("1!=2", 1),
+        ("2<=2", 1),
+        ("3>2", 1),
+        ("2>=3", 0),
+        ("0||0||7", 1),
+        ("1&&2&&3", 1),
+        // The right side is not needed, so it is not evaluated.
+        ("0&&1/0", 0),
+        ("1||1/0", 1),
+        ("-9223372036854775807-1", i64::MIN),
+    ];
+    for (text, expected) in cases {
+        assert_eq!(number(&debugger, text), expected, "{text}");
+    }
+}
+
+#[test]
+fn expressions_keep_the_word_that_was_read() {
+    let mut debugger = stopped_loop();
+    let registers = debugger.emulator_mut().machine_mut().registers_mut();
+    registers.set_reg_a(word![-, 1, 2, 3, 4, 5]);
+    registers.set_index_reg(IndexReg::I2, mixlib::short!(-0));
+
+    let word = |text| evaluate(&debugger, text).unwrap().word;
+    assert_eq!(word("rA"), Some(word![-, 1, 2, 3, 4, 5]));
+    assert_eq!(word("(rA)(4:5)"), Some(word![+, 0, 0, 0, 4, 5]));
+    assert_eq!(word("([X])"), Some(word!(2)));
+    // `-0` is told from `0` by the sign of the word.
+    assert_eq!(word("rI2").map(|w| w.to_string()), Some("-0".to_owned()));
+    for computed in ["X", "[X]+0", "-[X]", "5", "loc", "X(4:5)"] {
+        assert_eq!(word(computed), None, "{computed}");
+    }
+    assert_eq!(number(&debugger, "X(5:5)"), 36);
+    assert_eq!(number(&debugger, "(0-X)(0:0)"), 0);
+}
+
+#[test]
+fn expressions_read_registers_and_flags() {
+    let mut debugger = stopped_loop();
+    let machine = debugger.emulator_mut().machine_mut();
+    machine.set_overflow_toggle(true);
+    machine.set_comparison_indicator(std::cmp::Ordering::Less);
+    let registers = machine.registers_mut();
+    registers.set_reg_x(word!(-9));
+    registers.set_reg_j(3004u16.try_into().unwrap());
+    for (i, reg) in
+        [IndexReg::I1, IndexReg::I2, IndexReg::I3, IndexReg::I4, IndexReg::I5, IndexReg::I6]
+            .into_iter()
+            .enumerate()
+    {
+        registers.set_index_reg(reg, mixlib::num::Short::from_i16(11 + i as i16).unwrap());
+    }
+
+    assert_eq!(number(&debugger, "ov"), 1);
+    assert_eq!(number(&debugger, "ci"), -1);
+    assert_eq!(number(&debugger, "rX"), -9);
+    assert_eq!(number(&debugger, "rJ"), 3004);
+    for i in 1..=6 {
+        assert_eq!(number(&debugger, &format!("rI{i}")), 10 + i);
+    }
+}
+
+#[test]
+fn expressions_that_do_not_parse() {
+    for text in [
+        "",
+        "(1",
+        "1)",
+        "[1",
+        "1]",
+        "1+",
+        "*1",
+        "ra",
+        "rI7",
+        "rI0",
+        "x",
+        "2H",
+        "1 2",
+        "1=1",
+        "1&1",
+        "1|1",
+        "1<2<3",
+        "1(1:0)",
+        "1(0:6)",
+        "1(0)",
+        "1(X:5)",
+        "1(0:5)(0:5)",
+        "ABCDEFGHIJK",
+        "9223372036854775808",
+        "é",
+        "\0",
+    ] {
+        assert!(text.parse::<Expression>().is_err(), "{text:?}");
+    }
+
+    let message = |text: &str| text.parse::<Expression>().unwrap_err().to_string();
+    assert_eq!(message("(1"), "expected `)`, found the end");
+    assert_eq!(message("ra"), "`ra` is not a register or a symbol");
+    assert_eq!(message("1 + é"), "unexpected character `é`");
+}
+
+#[test]
+fn expressions_cannot_be_nested_without_bound() {
+    for (open, close) in [("(", ")"), ("[", "]"), ("-", ""), ("!", "")] {
+        let nested = |n: usize| format!("{}1{}", open.repeat(n), close.repeat(n));
+
+        assert!(nested(64).parse::<Expression>().is_ok(), "{open}");
+        assert_eq!(nested(65).parse::<Expression>(), Err(EvalError::TooDeep), "{open}");
+        assert_eq!(nested(100_000).parse::<Expression>(), Err(EvalError::TooDeep), "{open}");
+        assert_eq!(open.repeat(100_000).parse::<Expression>(), Err(EvalError::TooDeep));
+    }
+
+    // A long chain is not nesting, and is evaluated and dropped without recursion.
+    let debugger = stopped_loop();
+    for operator in ["+", "*", "&&", "||"] {
+        let chain = vec!["1"; 100_000].join(operator);
+        assert!(evaluate(&debugger, &chain).is_ok(), "{operator}");
+    }
+}
+
+#[test]
+fn expressions_that_do_not_evaluate() {
+    let debugger = stopped_loop();
+    let error = |text| evaluate(&debugger, text).unwrap_err();
+
+    assert_eq!(error("[4000]"), EvalError::BadAddress(4000));
+    assert_eq!(error("[0-1]"), EvalError::BadAddress(-1));
+    assert_eq!(error("Y"), EvalError::UndefinedSymbol("Y".parse().unwrap()));
+    assert_eq!(error("1/0"), EvalError::DivisionByZero);
+    for text in [
+        "9223372036854775807+1",
+        "-9223372036854775807-2",
+        "9223372036854775807*2",
+        "(-9223372036854775807-1)/(0-1)",
+        "-(-9223372036854775807-1)",
+    ] {
+        assert_eq!(error(text), EvalError::Overflow, "{text}");
+    }
+    assert_eq!(error("1073741824(4:5)"), EvalError::NotAWord(1_073_741_824));
+    assert!(matches!(error("9B"), EvalError::Local(ResolveError::NoLocal { .. })));
+}
+
+#[test]
+fn an_expression_keeps_its_text() {
+    let expression: Expression = " [X] + 1 ".parse().unwrap();
+
+    assert_eq!(expression.as_str(), " [X] + 1 ");
+    assert_eq!(expression.to_string(), " [X] + 1 ");
+}
+
+#[test]
+fn expressions_name_places() {
+    let debugger = stopped_loop();
+    let x = address(100);
+
+    let cases = [
+        ("rA", Place::Register(Reg::A)),
+        ("rI6", Place::Register(Reg::I6)),
+        ("rJ", Place::Register(Reg::J)),
+        ("ov", Place::Overflow),
+        ("ci", Place::Comparison),
+        ("loc", Place::Location),
+        ("X", Place::Memory(x, None)),
+        ("[X]", Place::Memory(x, None)),
+        ("100", Place::Memory(x, None)),
+        ("X+1", Place::Memory(address(101), None)),
+        ("X(4:5)", Place::Memory(x, Some(field!(4:5)))),
+        ("[X](4:5)", Place::Memory(x, Some(field!(4:5)))),
+        ("[[X]]", Place::Memory(address(2), None)),
+    ];
+    for (text, expected) in cases {
+        assert_eq!(debugger.place(text), Ok(expected), "{text}");
+    }
+
+    for text in ["clock", "1==1", "!X", "1&&1", "1||1", "rA(1:2)", "loc(1:2)"] {
+        assert_eq!(debugger.place(text), Err(EvalError::NotAPlace(text.to_owned())), "{text}");
+    }
+    assert_eq!(debugger.place("4000"), Err(EvalError::BadAddress(4000)));
+}
+
+#[test]
+fn expression_places_can_be_assigned() {
+    let mut debugger = stopped_loop();
+
+    for (place, value) in [
+        ("rA", word![-, 1, 2, 3, 4, 5]),
+        ("rX", word!(-0)),
+        ("rJ", word!(4095)),
+        ("rI1", word!(-4095)),
+        ("rI2", word!(-0)),
+        ("ov", word!(1)),
+        ("ci", word!(-1)),
+        ("loc", word!(3999)),
+        ("X", word![+, 1, 2, 3, 4, 5]),
+    ] {
+        assert_eq!(assign(&mut debugger, place, value), Ok(()), "{place}");
+        let read = if place == "X" { "[X]" } else { place };
+        assert_eq!(number(&debugger, read), i64::from(value), "{place}");
+    }
+    assert_eq!(evaluate(&debugger, "rI2").unwrap().word.unwrap().to_string(), "-0");
+
+    // Only the field is stored, from the low end of the value.
+    assert_eq!(assign(&mut debugger, "X(1:2)", word!(65)), Ok(()));
+    assert_eq!(evaluate(&debugger, "[X]").unwrap().word, Some(word![+, 1, 1, 3, 4, 5]));
+    assert_eq!(assign(&mut debugger, "X(0:0)", word!(-0)), Ok(()));
+    assert_eq!(evaluate(&debugger, "[X]").unwrap().word, Some(word![-, 1, 1, 3, 4, 5]));
+}
+
+#[test]
+fn expression_places_reject_values_that_do_not_fit() {
+    let mut debugger = stopped_loop();
+
+    for (place, value) in [
+        ("rI1", word!(5000)),
+        ("rJ", word!(-1)),
+        ("rJ", word!(4096)),
+        ("ov", word!(2)),
+        ("ov", word!(-1)),
+        ("ci", word!(2)),
+        ("loc", word!(4000)),
+        ("loc", word!(-1)),
+        ("X(4:5)", word!(5000)),
+        ("X(1:5)", word!(-1)),
+    ] {
+        assert!(
+            matches!(assign(&mut debugger, place, value), Err(EvalError::DoesNotFit { .. })),
+            "{place}"
+        );
+    }
+    assert_eq!(number(&debugger, "rI1"), 2);
+    assert_eq!(number(&debugger, "[X]"), 2);
+
+    assert_eq!(
+        assign(&mut debugger, "rI1", word!(5000)).unwrap_err().to_string(),
+        "5000 does not fit in rI1"
+    );
+    assert_eq!(
+        assign(&mut debugger, "X(4:5)", word!(5000)).unwrap_err().to_string(),
+        "5000 does not fit in [100](4:5)"
+    );
+}
+
+#[test]
+fn expression_values_format_in_each_format() {
+    let value = word![-, 1, 2, 3, 4, 5];
+
+    assert_eq!(format_word(value, Format::Decimal), "-17314053");
+    assert_eq!(format_word(word!(-0), Format::Decimal), "-0");
+    assert_eq!(format_word(value, Format::Word), "- 01 02 03 04 05");
+    assert_eq!(format_word(word!(5), Format::Word), "+ 00 00 00 00 05");
+    assert_eq!(format_word(value, Format::Chars), "\"ABCDE\"");
+    assert_eq!(
+        format_word(word![+, 10, 20, 21, 0, 63], Format::Chars),
+        "\"\u{394}\u{3a3}\u{3a0} ?\""
+    );
+    let float = -(536_837.0_f64 / 16_777_216.0) * 64f64.powi(-31);
+    assert_eq!(format_word(value, Format::Float), format!("{float:?}"));
+    assert_eq!(format_word(mixlib::num::machine::flot(word!(-3)).0, Format::Float), "-3.0");
+    // No operation has this code with this field.
+    assert_eq!(format_word(value, Format::Instruction), "?");
+}
+
+#[test]
+fn expression_values_format_as_instructions() {
+    let cases = [
+        (word![+, 31, 16, 2, 3, 8], "LDA 2000,2(0:3)"),
+        (word![+, 31, 16, 0, 5, 8], "LDA 2000"),
+        (word![-, 0, 0, 0, 2, 48], "ENTA -0"),
+        (word![+, 0, 5, 1, 7, 7], "MOVE 5,1(7)"),
+        (word![+, 0, 5, 0, 1, 7], "MOVE 5"),
+        (word![+, 0, 0, 0, 0, 0], "NOP 0"),
+        (word![+, 0, 0, 0, 16, 36], "IN 0(16)"),
+        (word![+, 0, 0, 0, 0, 37], "OUT 0(0)"),
+        (word![+, 0, 9, 0, 2, 32], "STJ 9"),
+        (word![+, 0, 9, 0, 5, 32], "STJ 9(0:5)"),
+        (word![+, 0, 0, 0, 2, 5], "HLT 0"),
+        (word![+, 0, 0, 7, 5, 8], "?"),
+    ];
+    for (value, expected) in cases {
+        assert_eq!(format_word(value, Format::Instruction), expected);
+    }
 }

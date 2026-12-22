@@ -4,7 +4,7 @@ use std::str::FromStr;
 
 use thiserror::Error;
 
-use crate::asm::{SourceMapEntry, SourceMapKind};
+use crate::asm::{SourceMapEntry, SourceMapKind, SymbolDebugInfo};
 use crate::mem::MemoryAddress;
 use crate::num::Word;
 use crate::source::Span;
@@ -155,16 +155,17 @@ impl Debugger {
     }
 
     fn label_address(&self, name: SymbolName) -> Result<MemoryAddress, ResolveError> {
-        let value = self
-            .program
+        symbol_address(self.symbol_value(name).ok_or(ResolveError::UndefinedLabel(name))?)
+    }
+
+    /// The value of a symbol that the program defines.
+    pub(super) fn symbol_value(&self, name: SymbolName) -> Option<Word> {
+        self.program
             .debug_info()
             .symbols()
             .iter()
             .find(|info| info.symbol() == Symbol::NonLocal(name) && info.definition().is_some())
-            .ok_or(ResolveError::UndefinedLabel(name))?
-            .value();
-
-        symbol_address(value)
+            .map(SymbolDebugInfo::value)
     }
 
     fn local_address(
@@ -173,6 +174,17 @@ impl Debugger {
         direction: Direction,
         from: usize,
     ) -> Result<MemoryAddress, ResolveError> {
+        symbol_address(self.local_value(index, direction, from)?)
+    }
+
+    /// The value of the local symbol `dH` found from a line, where line 0 stands for the line of
+    /// the current location.
+    pub(super) fn local_value(
+        &self,
+        index: SymbolIndex,
+        direction: Direction,
+        from: usize,
+    ) -> Result<Word, ResolveError> {
         let from = match from {
             0 => self
                 .current_address()
@@ -208,7 +220,7 @@ impl Debugger {
         };
         let &(_, value) = found.ok_or(ResolveError::NoLocal { index, direction, line: from })?;
 
-        symbol_address(value)
+        Ok(value)
     }
 }
 

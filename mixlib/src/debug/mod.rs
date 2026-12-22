@@ -1,5 +1,5 @@
-//! Debugging of MIX programs: breakpoints at the places a programmer names, and running until one
-//! is reached.
+//! Debugging of MIX programs: breakpoints at the places a programmer names, running until one is
+//! reached, and [expressions](Expression) over the state there.
 //!
 //! A [`Debugger`] owns an [`Emulator`] and the program loaded into it. Line numbers here are
 //! 1-based, unlike those of the program's source map.
@@ -12,9 +12,13 @@ use crate::emu::{Emulator, Fault, Outcome};
 use crate::mem::MemoryAddress;
 
 mod breakpoint;
+mod expr;
+mod format;
 mod location;
 
 pub use breakpoint::*;
+pub use expr::*;
+pub use format::*;
 pub use location::*;
 
 /// How far [`Debugger::resume`] is to go. A breakpoint ends any of them early.
