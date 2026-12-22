@@ -268,8 +268,24 @@ impl<'a> Factory<'a> {
     }
 
     fn on_line(&mut self, line: &ast::Line) {
-        line.loc().inspect(|loc| self.on_loc(loc));
+        match line.loc() {
+            // A local label is defined only after its line: `nB` in the operand means an earlier
+            // one. The `nF` waiting for this label are taken first, so that those of this line go
+            // on to the next one.
+            Some(loc) if matches!(loc.symbol(), Symbol::Local(_)) => {
+                let forward = self.future_refs.remove(&loc.symbol()).unwrap_or_default();
 
+                self.on_operands(line);
+                self.on_loc(loc, Some(forward));
+            }
+            loc => {
+                loc.inspect(|loc| self.on_loc(loc, None));
+                self.on_operands(line);
+            }
+        }
+    }
+
+    fn on_operands(&mut self, line: &ast::Line) {
         match line.op_address().kind() {
             ast::OpAddressKind::Mix(mix) => self.on_mix(mix),
             ast::OpAddressKind::Equ(wvalue)
@@ -280,7 +296,9 @@ impl<'a> Factory<'a> {
         }
     }
 
-    fn on_loc(&mut self, loc: &ast::Loc) {
+    /// Records the definition at `loc`. `forward` holds the references waiting for it, if they
+    /// have been taken already.
+    fn on_loc(&mut self, loc: &ast::Loc, mut forward: Option<Vec<Span>>) {
         let symbol = loc.symbol();
         let make_definition = || FactorySymbolDef { selection_span: loc.span() };
 
@@ -288,7 +306,10 @@ impl<'a> Factory<'a> {
             name: name_symbol(self.offsets, loc.span(), symbol),
             symbol,
             definitions: vec![make_definition()],
-            references: self.future_refs.remove(&symbol).unwrap_or_default(),
+            references: forward
+                .take()
+                .or_else(|| self.future_refs.remove(&symbol))
+                .unwrap_or_default(),
         };
 
         match self.active_symbols.entry(symbol) {

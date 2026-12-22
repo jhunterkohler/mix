@@ -223,3 +223,21 @@ async fn selection_ranges_grow_from_word_to_document() {
     assert_eq!(chain[3].0, 0);
     assert_eq!(chain.len(), 4);
 }
+
+/// `nB` means the label on an earlier line, never the one on its own line.
+#[tokio::test]
+async fn backward_references_skip_the_label_on_their_own_line() {
+    let mut client = TestClient::initialized(json!({}), Value::Null).await;
+    client.open(URI, 1, "2H JMP 2B\n2H JMP 2B\n2H JMP 2F\n2H NOP\n END 0\n").await;
+
+    let mut targets = Vec::new();
+
+    for line in 0..3 {
+        let definition = client.at("textDocument/definition", URI, line, 7).await;
+
+        targets.push(definition[0]["range"]["start"]["line"].as_u64());
+    }
+
+    // The first `2B` has no earlier `2H`. The `2F` still means the next one.
+    assert_eq!(targets, [None, Some(0), Some(3)]);
+}
