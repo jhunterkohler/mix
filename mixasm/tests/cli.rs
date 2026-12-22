@@ -326,3 +326,26 @@ fn example_files_report_the_errors_they_demonstrate() {
         assert!(!ws.exists("out.mix"), "{name} wrote output");
     }
 }
+
+/// Writing the program over its own source would destroy the source.
+#[test]
+fn refuse_to_overwrite_the_source() {
+    let ws = Workspace::new();
+    let source = " HLT\n END 0\n";
+
+    for (name, output) in [("prog.mix", None), ("a.mixal", Some("./a.mixal"))] {
+        ws.write(name, source);
+
+        let mut cmd = ws.mixasm();
+        cmd.arg(name);
+
+        if let Some(output) = output {
+            cmd.args(["-o", output]);
+        }
+
+        let stderr = stderr_of(&mut cmd);
+
+        assert!(stderr.contains("would overwrite the source file"), "{stderr}");
+        assert_eq!(fs::read_to_string(ws.path(name)).unwrap(), source);
+    }
+}

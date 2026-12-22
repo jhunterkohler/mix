@@ -1,5 +1,5 @@
 use annotate_snippets::Renderer;
-use anyhow::Context;
+use anyhow::{Context, bail};
 use clap::ColorChoice;
 use pathdiff::diff_paths;
 
@@ -31,6 +31,15 @@ impl Config {
         let source_path_str = source_path_rel.to_string_lossy().into_owned();
         let output_path =
             cli.output.clone().unwrap_or_else(|| source_path_rel.with_extension("mix"));
+        // Canonical paths see through relative paths and symbolic links. An output that does not
+        // exist yet cannot be the source.
+        if output_path.canonicalize().is_ok_and(|path| path == source_path_abs) {
+            bail!(
+                "Writing the program to '{}' would overwrite the source file; choose another \
+                 path with --output.",
+                output_path.display()
+            );
+        }
         let renderer = match cli.colors {
             ColorChoice::Auto => {
                 if stdout().is_terminal() {
