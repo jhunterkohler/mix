@@ -727,8 +727,44 @@ pub fn fcmp(ra: Word, v: Word, epsilon: Word) -> Ordering {
 }
 
 /// MIX floating point to fixed point conversion.
-pub fn fix(_ra: Word) -> (Word, bool) {
-    todo!()
+///
+/// This behaves in the manner of the MIX `FIX` operation with `ra` as rA. The number is rounded to
+/// the nearest integer, and a number halfway between two integers is rounded to the odd one. The
+/// sign of `ra` is retained, even if the result is zero.
+///
+/// Returns the output and whether an overflow occurred, in order. On overflow the output is `ra`.
+///
+/// # Examples
+///
+/// ```
+/// use mixlib::{word, num::machine};
+///
+/// let (two, _) = machine::flot(word!(2));
+/// let (five, _) = machine::flot(word!(5));
+/// let (two_and_a_half, _) = machine::fdiv(five, two);
+/// let (new_ra, overflow) = machine::fix(two_and_a_half);
+///
+/// assert_eq!(new_ra, word!(3));
+/// assert_eq!(overflow, false);
+/// ```
+pub fn fix(ra: Word) -> (Word, bool) {
+    let u = flt_prenorm(flt_unpack(ra));
+    // With this exponent the last byte of the fraction holds the units.
+    let shift = FLT_BIAS + FLT_DIGITS - u.exp;
+
+    let value = match shift {
+        // Move the units to where `flt_round` rounds.
+        1.. => {
+            let frac = u.frac.unbounded_shr(6 * shift as u32);
+
+            flt_round(RawFlt { frac, ..u }).frac >> 40
+        }
+        // A normalized fraction has room for only one more byte in a word.
+        -1..=0 => (u.frac >> 40) << (6 * -shift),
+        _ => return (ra, true),
+    };
+
+    (Word(u.signbit | value as u32), false)
 }
 
 /// MIX shift left AX binary.
@@ -809,6 +845,54 @@ mod tests {
         // The difference carries into a higher exponent than either number has.
         assert_eq!(fcmp(float(40), float(-40), half), Ordering::Greater);
         assert_eq!(fcmp(float(-40), float(40), half), Ordering::Less);
+    }
+
+    #[test]
+    fn fix_rounds_to_the_nearest_integer_with_ties_to_odd() {
+        let half = |n: i32| fdiv(float(n), float(2)).0;
+        let int = |n: i32| Word::try_from(n).unwrap();
+
+        for (input, expected) in [
+            (float(0), 0),
+            (float(7), 7),
+            (float(-7), -7),
+            (half(5), 3),
+            (half(7), 3),
+            (half(-5), -3),
+            (fdiv(float(1), float(3)).0, 0),
+            (fdiv(float(8), float(3)).0, 3),
+        ] {
+            assert_eq!(fix(input), (int(expected), false), "{input:?}");
+        }
+
+        let negative_zero = flot(Word::NEG_ZERO).0;
+
+        assert_eq!(fix(negative_zero).0, Word::NEG_ZERO);
+    }
+
+    #[test]
+    fn fix_rounds_numbers_below_one() {
+        let half = fdiv(float(1), float(2)).0;
+
+        // Zero is even, so half rounds away from it.
+        assert_eq!(fix(half), (Word::try_from(1).unwrap(), false));
+        assert_eq!(fix(half.const_neg()), (Word::try_from(-1).unwrap(), false));
+        // The sign survives rounding to zero, even from the smallest exponent.
+        assert_eq!(fix(flt(0, 1 << 18).const_neg()), (Word::NEG_ZERO, false));
+    }
+
+    #[test]
+    fn fix_of_too_large_a_number_sets_overflow_and_keeps_ra() {
+        let huge = flt(63, 1 << 18);
+
+        assert_eq!(fix(huge), (huge, true));
+
+        // The largest number which fits, and the smallest which does not.
+        let fits = flt(37, (1 << 24) - 1);
+        let too_large = flt(38, 1 << 18);
+
+        assert_eq!(fix(fits), (Word::try_from((1 << 30) - 64).unwrap(), false));
+        assert_eq!(fix(too_large), (too_large, true));
     }
 
     /// Shifting around the ten bytes of rA and rX only comes full circle after ten.
