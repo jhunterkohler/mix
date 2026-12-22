@@ -43,6 +43,13 @@ async fn operations_complete_in_the_operation_field_in_uppercase() {
 }
 
 #[tokio::test]
+async fn move_completion_gives_the_time_in_terms_of_f() {
+    let result = complete(" MOVE|\n END 0\n", false).await;
+
+    assert_eq!(result[0]["detail"], "C=7, F=1, (1 + 2F)u");
+}
+
+#[tokio::test]
 async fn operations_come_before_assembler_operations() {
     let result = complete(" |\n END 0\n", false).await;
     let all = labels(&result);

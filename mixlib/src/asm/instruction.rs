@@ -130,6 +130,19 @@ impl Instruction {
         self.address().sign()
     }
 
+    /// The full time the instruction takes, in units of `u`.
+    ///
+    /// This is [`Op::execution_time`], plus `2F` for `MOVE`. Time that `IN`, `OUT` and `IOC` spend
+    /// waiting on a device is not included.
+    pub fn execution_time(&self) -> u64 {
+        let op = self.op();
+        let per_field = match op {
+            Op::MOVE => 2 * u64::from(self.field().to_u8()),
+            _ => 0,
+        };
+        op.execution_time() + per_field
+    }
+
     fn to_data(self) -> InstructionData {
         // SAFETY: `Instruction` is `repr(C, u8)`, so it has the same layout as the `repr(C)`
         // `InstructionData`: a tag followed by `address`, `index`, `field`.
@@ -245,6 +258,9 @@ macro_rules! define_inst {
                 }
             }
 
+            /// The fixed part of the operation's execution time, in units of `u`.
+            ///
+            /// `MOVE` also takes `2F` more, which [`Instruction::execution_time`] includes.
             pub const fn execution_time(self) -> u64 {
                 match self {
                     $(Self::$name => $time,)*
@@ -1248,7 +1264,7 @@ define_inst! {
     opcode = Div,           name = FDIV(6), field = ConstField, time = 11, docs = fdiv_docs!();
     opcode = Special,       name = NUM(0),  field = ConstField, time = 10, docs = num_docs!();
     opcode = Special,       name = CHAR(1), field = ConstField, time = 10, docs = char_docs!();
-    opcode = Special,       name = HLT(2),  field = ConstField, time = 1,  docs = hlt_docs!();
+    opcode = Special,       name = HLT(2),  field = ConstField, time = 10, docs = hlt_docs!();
     opcode = Special,       name = FLOT(6), field = ConstField, time = 3,  docs = flot_docs!();
     opcode = Special,       name = FIX(7),  field = ConstField, time = 3,  docs = fix_docs!();
     opcode = Shift,         name = SLA(0),  field = ConstField, time = 2,  docs = sla_docs!();
@@ -1402,6 +1418,18 @@ mod tests {
     use std::error::Error;
 
     use super::*;
+    use crate::word;
+
+    #[test]
+    fn execution_time_of_hlt_and_move() {
+        let hlt = Instruction::try_from(word![+, 0, 0, 0, 2, 5]).unwrap();
+        let mov = Instruction::try_from(word![+, 0, 0, 0, 3, 7]).unwrap();
+
+        assert_eq!(hlt.execution_time(), 10);
+        assert_eq!(mov.execution_time(), 7);
+        assert_eq!(Op::HLT.execution_time(), 10);
+        assert_eq!(Op::MOVE.execution_time(), 1);
+    }
 
     fn error_message_cases() -> [(InvalidInstructionErrorKind, &'static str); 2] {
         use InvalidInstructionErrorKind::*;

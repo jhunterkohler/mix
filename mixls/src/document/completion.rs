@@ -5,6 +5,7 @@ use mixlib::source::Span;
 use mixlib::symbol::Symbol;
 use tower_lsp_server::ls_types as lsp;
 
+use crate::document::hovers::time_of;
 use crate::document::symbols::SymbolDbEntry;
 use crate::document::{DocumentOffsets, SymbolDb};
 
@@ -189,10 +190,10 @@ fn ops_completion(word: &str, snippets: bool) -> Vec<lsp::CompletionItem> {
                 label: op.as_str().into(),
                 kind: Some(lsp::CompletionItemKind::KEYWORD),
                 detail: Some(format!(
-                    "C={}, F={}, {}u",
+                    "C={}, F={}, {}",
                     op.opcode().to_byte(),
                     op.default_field(),
-                    op.execution_time()
+                    time_of(op)
                 )),
                 documentation: Some(markdown(op.docs())),
                 sort_text: Some(format!("0{}", op.as_str())),

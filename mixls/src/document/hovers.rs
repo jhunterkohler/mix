@@ -106,11 +106,11 @@ impl<'a> Factory<'a> {
         let end = opaddr.span().start + op.as_str().len();
         let span = opaddr.span().with_end(end);
         let mut contents = format!(
-            "{}\n---\nCode = `{}`, Field = `{}`, Time = `{}u`\n",
+            "{}\n---\nCode = `{}`, Field = `{}`, Time = `{}`\n",
             op.docs(),
             op.opcode().to_byte(),
             op.default_field(),
-            op.execution_time(),
+            time_of(op),
         );
 
         contents.push_str(&self.assembled_section());
@@ -344,5 +344,13 @@ impl<'a> Factory<'a> {
         } else {
             self.on_expr(expr);
         }
+    }
+}
+
+/// An operation's execution time as shown to users.
+pub(super) fn time_of(op: asm::Op) -> String {
+    match op {
+        asm::Op::MOVE => "(1 + 2F)u".into(),
+        _ => format!("{}u", op.execution_time()),
     }
 }

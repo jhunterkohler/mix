@@ -31,6 +31,17 @@ async fn operation_hover_shows_what_the_line_assembled_to() {
 }
 
 #[tokio::test]
+async fn move_hover_gives_the_time_in_terms_of_f() {
+    let mut client = client(Value::Null).await;
+    client.open(URI, 2, " MOVE 1000(3)\n HLT\n END 0\n").await;
+    let moved = text(&client.hover(URI, 0, 2).await);
+    let halt = text(&client.hover(URI, 1, 2).await);
+
+    assert!(moved.contains("Time = `(1 + 2F)u`"), "{moved}");
+    assert!(halt.contains("Time = `10u`"), "{halt}");
+}
+
+#[tokio::test]
 async fn pseudo_operation_hover_shows_the_word_it_stored() {
     let mut client = client(Value::Null).await;
     let hover = text(&client.hover(URI, 3, 7).await);
