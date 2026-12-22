@@ -349,3 +349,35 @@ fn refuse_to_overwrite_the_source() {
         assert_eq!(fs::read_to_string(ws.path(name)).unwrap(), source);
     }
 }
+
+#[test]
+fn warnings_are_printed_and_the_program_is_still_written() {
+    let ws = Workspace::new();
+    ws.write("warn.mixal", " LDA VALEU\n END 0\n");
+
+    let out = ws.mixasm().arg("warn.mixal").assert().success().get_output().clone();
+    let stderr = String::from_utf8(out.stderr).unwrap();
+
+    assert!(stderr.contains("warning: symbol `VALEU` is never defined"), "{stderr}");
+    assert!(ws.exists("warn.mix"));
+}
+
+#[test]
+fn denied_warnings_fail_without_writing_the_program() {
+    let ws = Workspace::new();
+    ws.write("warn.mixal", " LDA VALEU\n END 0\n");
+
+    let stderr = stderr_of(ws.mixasm().args(["--deny-warnings", "warn.mixal"]));
+
+    assert!(stderr.contains("warning: symbol `VALEU` is never defined"), "{stderr}");
+    assert!(stderr.contains("1 warning above"), "{stderr}");
+    assert!(!ws.exists("warn.mix"));
+}
+
+#[test]
+fn the_primes_example_has_no_warnings() {
+    let ws = Workspace::new();
+    ws.write("primes.mixal", PRIMES);
+
+    ws.mixasm().args(["--deny-warnings", "primes.mixal"]).assert().success().stderr("");
+}

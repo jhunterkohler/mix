@@ -1,10 +1,10 @@
-//! Rendering of parse and assembly errors with `annotate-snippets`.
+//! Rendering of parse and assembly errors and warnings with `annotate-snippets`.
 //!
 //! The wording of each error comes from [`mixlib::explain`]; this module only decides how to draw
 //! it in a terminal.
 
 use annotate_snippets::{Level, Renderer, Snippet};
-use mixlib::asm::AssemblyError;
+use mixlib::asm::{AssemblyError, AssemblyWarning};
 use mixlib::ast::ParseError;
 use mixlib::explain::{Explanation, NoteKind};
 
@@ -20,13 +20,13 @@ impl<'a> ErrorReporter<'a> {
     }
 
     /// Renders an explanation: the title, the labelled regions of the source, then the notes.
-    fn render(&self, explanation: &Explanation) -> String {
-        let mut msg = Level::Error.title(&explanation.title);
+    fn render(&self, severity: Level, explanation: &Explanation) -> String {
+        let mut msg = severity.title(&explanation.title);
 
         if !explanation.labels.is_empty() {
             let snippet = Snippet::source(self.src).origin(self.origin).fold(true).annotations(
                 explanation.labels.iter().map(|label| {
-                    let level = if label.primary { Level::Error } else { Level::Info };
+                    let level = if label.primary { severity } else { Level::Info };
 
                     level.span(self.clamp(label.span)).label(&label.text)
                 }),
@@ -57,17 +57,27 @@ impl<'a> ErrorReporter<'a> {
 
     /// Renders a parse error.
     pub fn render_parse_error(&self, err: &ParseError) -> String {
-        self.render(&err.explain(self.src))
+        self.render(Level::Error, &err.explain(self.src))
     }
 
     /// Renders an assembly error.
     pub fn render_assembly_error(&self, err: &AssemblyError) -> String {
-        self.render(&err.explain(self.src))
+        self.render(Level::Error, &err.explain(self.src))
+    }
+
+    /// Renders an assembly warning.
+    pub fn render_assembly_warning(&self, warning: &AssemblyWarning) -> String {
+        self.render(Level::Warning, &warning.explain(self.src))
     }
 
     /// Prints a parse error to standard error.
     pub fn report_parse_error(&self, err: &ParseError) {
         eprintln!("{}", self.render_parse_error(err));
+    }
+
+    /// Prints an assembly warning to standard error.
+    pub fn report_assembly_warning(&self, warning: &AssemblyWarning) {
+        eprintln!("{}", self.render_assembly_warning(warning));
     }
 
     /// Prints an assembly error to standard error.
@@ -162,7 +172,7 @@ mod tests {
             notes: vec![ExplainNote { kind: NoteKind::Help, text: "help".into() }],
         };
 
-        let out = reporter.render(&explanation);
+        let out = reporter.render(Level::Error, &explanation);
 
         assert!(out.contains("title"));
         assert!(out.contains("help"));

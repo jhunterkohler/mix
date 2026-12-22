@@ -17,6 +17,10 @@ pub struct Cli {
     #[arg(long)]
     pub summary: bool,
 
+    /// Fail, without writing the program, if there are any warnings.
+    #[arg(long)]
+    pub deny_warnings: bool,
+
     /// Output coloring.
     #[arg(long, default_value_t = ColorChoice::Auto)]
     pub colors: ColorChoice,

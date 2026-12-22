@@ -20,6 +20,7 @@ pub struct Config {
     pub output_path: PathBuf,
     pub renderer: Renderer,
     pub summary: bool,
+    pub deny_warnings: bool,
 }
 
 impl Config {
@@ -59,6 +60,7 @@ impl Config {
             output_path,
             renderer,
             summary: cli.summary,
+            deny_warnings: cli.deny_warnings,
         })
     }
 

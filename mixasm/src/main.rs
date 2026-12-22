@@ -37,15 +37,30 @@ fn do_parse(config: &Config) -> anyhow::Result<Ast> {
 }
 
 fn do_assemble(config: &Config, ast: &Ast) -> anyhow::Result<Program> {
-    assemble(ast, &config.source, Some(config.source_path_abs.clone())).result.map_err(|errors| {
-        let reporter = config.make_error_reporter();
+    let assembly = assemble(ast, &config.source, Some(config.source_path_abs.clone()));
+    let reporter = config.make_error_reporter();
 
+    for warning in &assembly.warnings {
+        reporter.report_assembly_warning(warning);
+    }
+
+    let program = assembly.result.map_err(|errors| {
         for err in &errors {
             reporter.report_assembly_error(err);
         }
 
         could_not_finish(errors.len())
-    })
+    })?;
+
+    let count = assembly.warnings.len();
+
+    if config.deny_warnings && count > 0 {
+        let noun = if count == 1 { "warning" } else { "warnings" };
+
+        anyhow::bail!("Could not finish assembly due to {count} {noun} above (--deny-warnings).");
+    }
+
+    Ok(program)
 }
 
 fn do_output(config: &Config, program: &mut Program) -> anyhow::Result<()> {
