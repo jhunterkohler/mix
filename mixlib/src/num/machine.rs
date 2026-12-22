@@ -644,10 +644,12 @@ fn flt_add(u: RawFlt, mut v: RawFlt) -> RawFlt {
 fn flt_cmp(u: RawFlt, v: RawFlt, epsilon: u64) -> Ordering {
     debug_assert!(u.exp >= v.exp);
 
-    // w = v - u
-    let w = flt_add(v, flt_neg(u));
+    // w = v - u, with the larger exponent first, as `flt_add` needs.
+    let w = flt_add(flt_neg(u), v);
 
-    if w.frac <= epsilon {
+    // The tolerance is relative to the larger exponent and less than one. A difference that carried
+    // into a higher exponent is at least one there, so it is never within it.
+    if w.exp == u.exp && w.frac <= epsilon {
         Ordering::Equal
     } else if w.signbit == 0 {
         Ordering::Less
@@ -764,5 +766,32 @@ mod tests {
 
             assert_eq!(fdiv(float(u), float(3)), (quotient, false), "{u} / 3");
         }
+    }
+
+    #[test]
+    fn fcmp_compares_numbers_of_different_magnitudes() {
+        // 1, 64 and 4096 each have their own exponent, and 100000 is further away still.
+        let values = [-100_000, -4096, -64, -1, 0, 1, 63, 64, 4096, 100_000];
+
+        for u in values {
+            for v in values {
+                let ordering = fcmp(float(u), float(v), Word::POS_ZERO);
+
+                assert_eq!(ordering, u.cmp(&v), "{u} <=> {v}");
+            }
+        }
+    }
+
+    #[test]
+    fn fcmp_scales_the_tolerance_by_the_larger_number() {
+        // Half the largest fraction: numbers that differ by less than half of the larger one's
+        // magnitude, taken as a power of 64, are equal.
+        let half = Word::try_from(1 << 29).unwrap();
+
+        assert_eq!(fcmp(float(64), float(63), half), Ordering::Equal);
+        assert_eq!(fcmp(float(63), float(64), half), Ordering::Equal);
+        // The difference carries into a higher exponent than either number has.
+        assert_eq!(fcmp(float(40), float(-40), half), Ordering::Greater);
+        assert_eq!(fcmp(float(-40), float(40), half), Ordering::Less);
     }
 }
