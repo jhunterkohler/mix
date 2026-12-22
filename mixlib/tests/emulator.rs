@@ -6,8 +6,8 @@ use mixlib::asm::assemble;
 use mixlib::ast::Ast;
 use mixlib::emu::{Emulator, Fault, FaultKind, IndexReg, Machine, Observer, Outcome, RunOutcome};
 use mixlib::mem::MemoryAddress;
-use mixlib::num::{Byte, LocationCounter, Short, Sign, Word};
-use mixlib::{short, word};
+use mixlib::num::{Byte, LocationCounter, Short, Sign, Word, machine};
+use mixlib::{byte, short, word};
 
 fn load(src: &str) -> Emulator {
     let ast: Ast = src.parse().unwrap();
@@ -747,5 +747,456 @@ fn comparison_jumps_test_the_indicator() {
                 "{op} when {indicator:?}"
             );
         }
+    }
+}
+
+/// Sets rA, rX and the word at 2000, then steps the instruction at `at`.
+fn step_with_operands(emulator: &mut Emulator, at: usize, [ra, rx, operand]: [Word; 3]) {
+    let machine = emulator.machine_mut();
+    machine.registers_mut().set_reg_a(ra);
+    machine.registers_mut().set_reg_x(rx);
+    machine.memory_mut()[address(2000)] = operand;
+
+    step_at(emulator, at);
+}
+
+/// The signs and bytes of rA and rX.
+fn ra_rx(emulator: &Emulator) -> [Bits; 2] {
+    let registers = emulator.machine().registers();
+
+    [registers.reg_a().to_sign_bytes(), registers.reg_x().to_sign_bytes()]
+}
+
+/// Steps each instruction with rA, rX and the word at 2000 as given, checking rA, rX and the
+/// overflow toggle afterwards. The toggle starts off, and then on to check that it stays on.
+fn check_arithmetic(cases: &[(&str, [Word; 3], [Word; 2], bool)]) {
+    let lines: Vec<_> = cases.iter().map(|(line, ..)| line.to_string()).collect();
+    let mut emulator = load_lines(&lines);
+
+    for (at, (line, before, after, overflow)) in cases.iter().enumerate() {
+        for toggle in [false, true] {
+            emulator.machine_mut().set_overflow_toggle(toggle);
+
+            step_with_operands(&mut emulator, at, *before);
+
+            let expected = after.map(Word::to_sign_bytes);
+            assert_eq!(ra_rx(&emulator), expected, "{line} of {before:?}");
+            assert_eq!(
+                emulator.machine().overflow_toggle(),
+                toggle || *overflow,
+                "{line} of {before:?} with the toggle {toggle}"
+            );
+        }
+    }
+}
+
+#[test]
+fn add_sets_overflow_and_keeps_the_sign_of_zero() {
+    const PLUS: Word = Word::POS_ZERO;
+    const MINUS: Word = Word::NEG_ZERO;
+    let x = word!(9);
+
+    check_arithmetic(&[
+        ("ADD 2000", [Word::MAX, x, word!(1)], [PLUS, x], true),
+        ("ADD 2000", [Word::MIN, x, word!(-2)], [word!(-1), x], true),
+        ("ADD 2000", [word!(-1), x, word!(1)], [MINUS, x], false),
+        ("ADD 2000", [word!(1), x, word!(-1)], [PLUS, x], false),
+        ("ADD 2000", [MINUS, x, PLUS], [MINUS, x], false),
+        ("ADD 2000", [word!(5), x, word!(-7)], [word!(-2), x], false),
+        ("ADD 2000(4:5)", [word!(5), x, word![-, 1, 2, 3, 0, 7]], [word!(12), x], false),
+        ("SUB 2000", [Word::MAX, x, word!(-1)], [PLUS, x], true),
+        ("SUB 2000", [word!(-1), x, word!(-1)], [MINUS, x], false),
+        ("SUB 2000", [word!(1), x, word!(1)], [PLUS, x], false),
+        ("SUB 2000", [word!(5), x, word!(7)], [word!(-2), x], false),
+        ("SUB 2000(4:5)", [word!(5), x, word![-, 1, 2, 3, 0, 7]], [word!(-2), x], false),
+    ]);
+}
+
+#[test]
+fn mul_fills_ra_and_rx() {
+    // (2^20 + 1) * 2^20 is 1024 * 2^30 + 2^20.
+    let big = word!(1048577);
+    let factor = word!(1048576);
+    let (high, low) = (word!(1024), word!(1048576));
+
+    check_arithmetic(&[
+        ("MUL 2000", [big, word!(9), factor], [high, low], false),
+        ("MUL 2000", [-big, word!(9), factor], [-high, -low], false),
+        ("MUL 2000", [big, word!(-9), -factor], [-high, -low], false),
+        ("MUL 2000", [-big, word!(9), -factor], [high, low], false),
+        ("MUL 2000", [word!(-3), word!(9), Word::POS_ZERO], [Word::NEG_ZERO; 2], false),
+        (
+            "MUL 2000(5:5)",
+            [word!(3), word!(9), word![-, 1, 2, 3, 4, 7]],
+            [Word::POS_ZERO, word!(21)],
+            false,
+        ),
+    ]);
+}
+
+#[test]
+fn div_leaves_the_old_sign_of_ra_in_rx() {
+    let minus_zero = Word::NEG_ZERO;
+    let plus_zero = Word::POS_ZERO;
+
+    check_arithmetic(&[
+        ("DIV 2000", [minus_zero, word!(17), word!(5)], [word!(-3), word!(-2)], false),
+        ("DIV 2000", [minus_zero, word!(17), word!(-5)], [word!(3), word!(-2)], false),
+        // The sign of rX does not count.
+        ("DIV 2000", [plus_zero, word!(-17), word!(5)], [word!(3), word!(2)], false),
+        ("DIV 2000", [plus_zero, word!(-17), word!(-5)], [word!(-3), word!(2)], false),
+        // rA is the high half: 2^30 + 4 over 5.
+        ("DIV 2000", [word!(1), word!(4), word!(5)], [word!(214748365), word!(3)], false),
+        (
+            "DIV 2000(5:5)",
+            [plus_zero, word!(17), word![-, 1, 2, 3, 4, 5]],
+            [word!(3), word!(2)],
+            false,
+        ),
+        // The quotient does not fit.
+        ("DIV 2000", [word!(-5), word!(-17), word!(5)], [plus_zero; 2], true),
+    ]);
+}
+
+#[test]
+fn division_by_zero_sets_overflow_and_continues() {
+    for zero in [Word::POS_ZERO, Word::NEG_ZERO] {
+        let mut emulator = load(" ORIG 0\n DIV 2000\n ENT1 1\n HLT\n END 0");
+        let machine = emulator.machine_mut();
+        machine.registers_mut().set_reg_a(word!(-7));
+        machine.registers_mut().set_reg_x(word!(-8));
+        machine.memory_mut()[address(2000)] = zero;
+
+        finish(&mut emulator);
+
+        assert!(emulator.machine().overflow_toggle());
+        assert_eq!(ra_rx(&emulator), [Word::POS_ZERO.to_sign_bytes(); 2]);
+        assert_eq!(emulator.machine().registers().reg_i1(), short!(1));
+    }
+}
+
+#[test]
+fn num_and_char_convert() {
+    let mut emulator = load(" ORIG 0\n CHAR\n NUM\n HLT\n END 0");
+    emulator.machine_mut().registers_mut().set_reg_a(word!(-12977699));
+
+    emulator.step().unwrap();
+
+    assert_eq!(
+        ra_rx(&emulator),
+        [word![-, 30, 30, 31, 32, 39], word![+, 37, 37, 36, 39, 39]].map(Word::to_sign_bytes)
+    );
+
+    finish(&mut emulator);
+
+    let ra = emulator.machine().registers().reg_a();
+    assert_eq!(ra.to_sign_bytes(), word!(-12977699).to_sign_bytes());
+    assert!(!emulator.machine().overflow_toggle());
+    // NUM leaves rX as CHAR made it.
+    assert_eq!(emulator.machine().registers().reg_x(), word![+, 37, 37, 36, 39, 39]);
+}
+
+#[test]
+fn num_keeps_a_large_value_modulo_the_word_and_sets_overflow() {
+    let nines = word![+, 39, 39, 39, 39, 39];
+    // 1073741823 and 1073741824 as digits.
+    let fits = [word![-, 31, 30, 37, 33, 37], word![+, 34, 31, 38, 32, 33]];
+    let too_big = [fits[0], word![+, 34, 31, 38, 32, 34]];
+
+    check_arithmetic(&[
+        ("NUM", [fits[0], fits[1], Word::POS_ZERO], [-Word::MAX, fits[1]], false),
+        ("NUM", [too_big[0], too_big[1], Word::POS_ZERO], [Word::NEG_ZERO, too_big[1]], true),
+        // 9999999999 is 9 * 2^30 + 336323583.
+        ("NUM", [nines, nines, Word::POS_ZERO], [word!(336323583), nines], true),
+    ]);
+}
+
+/// The shift instructions, each moving rA and rX by one byte or bit.
+const SHIFTS: [&str; 8] = ["SLA", "SRA", "SLAX", "SRAX", "SLC", "SRC", "SLB", "SRB"];
+
+#[test]
+fn shifts_move_bytes_and_keep_signs() {
+    let a = word![-, 1, 2, 3, 4, 5];
+    let x = word![+, 6, 7, 8, 9, 10];
+    let cases = [
+        ("SLA 2", [word![-, 3, 4, 5, 0, 0], x]),
+        ("SRA 2", [word![-, 0, 0, 1, 2, 3], x]),
+        ("SLAX 3", [word![-, 4, 5, 6, 7, 8], word![+, 9, 10, 0, 0, 0]]),
+        ("SRAX 3", [word![-, 0, 0, 0, 1, 2], word![+, 3, 4, 5, 6, 7]]),
+        ("SLC 13", [word![-, 4, 5, 6, 7, 8], word![+, 9, 10, 1, 2, 3]]),
+        ("SRC 13", [word![-, 8, 9, 10, 1, 2], word![+, 3, 4, 5, 6, 7]]),
+        ("SLA 100", [Word::NEG_ZERO, x]),
+        ("SLAX 0", [a, x]),
+        ("SRAX -0", [a, x]),
+        // The amount is indexed, by 2.
+        ("SLA 0,1", [word![-, 3, 4, 5, 0, 0], x]),
+    ];
+    let mut emulator = load_lines(cases.map(|(line, _)| line.to_owned()).iter());
+    emulator.machine_mut().registers_mut().set_reg_i1(short!(2));
+
+    for (at, (line, expected)) in cases.iter().enumerate() {
+        step_with_operands(&mut emulator, at, [a, x, Word::POS_ZERO]);
+
+        assert_eq!(ra_rx(&emulator), expected.map(Word::to_sign_bytes), "{line}");
+    }
+}
+
+#[test]
+fn binary_shifts_and_parity_jumps() {
+    let high_bit = word!(536870912);
+
+    check_arithmetic(&[
+        ("SRB 1", [word!(-3), word!(1), Word::POS_ZERO], [word!(-1), high_bit], false),
+        ("SLB 1", [word!(-1), word!(536870917), Word::POS_ZERO], [word!(-3), word!(10)], false),
+    ]);
+
+    // Halves rX until it is odd, counting in rI1.
+    let mut emulator =
+        load(" ORIG 0\n ENTX 40\n1H JXO 2F\n SRB 1\n INC1 1\n JMP 1B\n2H HLT\n END 0");
+
+    finish(&mut emulator);
+
+    assert_eq!(emulator.machine().registers().reg_x(), word!(5));
+    assert_eq!(emulator.machine().registers().reg_i1(), short!(3));
+}
+
+#[test]
+fn negative_shift_faults() {
+    for op in SHIFTS {
+        for line in [format!("{op} -1"), format!("{op} 1,1")] {
+            let mut emulator = load_lines(std::slice::from_ref(&line));
+            let registers = emulator.machine_mut().registers_mut();
+            registers.set_reg_a(word!(-12345));
+            registers.set_reg_x(word!(12345));
+            registers.set_reg_i1(short!(-2));
+
+            let fault = step_fault(&mut emulator);
+
+            assert_eq!(fault.kind, FaultKind::NegativeShift, "{line}");
+        }
+    }
+}
+
+#[test]
+fn move_copies_word_by_word() {
+    let mut emulator = load(" ORIG 0\n ENT1 1001\n MOVE 1000(3)\n HLT\n END 0");
+    emulator.machine_mut().memory_mut()[address(1000)] = word!(7);
+    let mut recorder = Recorder::default();
+
+    emulator.step().unwrap();
+    emulator.step_with(&mut recorder).unwrap();
+
+    // Each word is copied before the next is read, so the first is propagated.
+    for i in 1001..=1003 {
+        assert_eq!(emulator.machine().memory()[address(i)], word!(7), "{i}");
+    }
+    assert_eq!(emulator.machine().memory()[address(1004)], word!(0));
+    assert_eq!(emulator.machine().registers().reg_i1(), short!(1004));
+    assert_eq!(emulator.clock(), 1 + 7);
+    assert_eq!(recorder.reads, [address(1000), address(1001), address(1002)]);
+    assert_eq!(recorder.writes, [1001, 1002, 1003].map(|i| (address(i), Word::POS_ZERO, word!(7))));
+}
+
+#[test]
+fn move_keeps_signs_and_reaches_the_end_of_memory() {
+    let mut emulator = load(" ORIG 0\n MOVE 3998(2)\n END 0");
+    emulator.machine_mut().registers_mut().set_reg_i1(short!(100));
+    emulator.machine_mut().memory_mut()[address(3998)] = Word::NEG_ZERO;
+    emulator.machine_mut().memory_mut()[address(3999)] = word!(-4);
+
+    step_at(&mut emulator, 0);
+
+    let memory = emulator.machine().memory();
+    assert_eq!(memory[address(100)].to_sign_bytes(), Word::NEG_ZERO.to_sign_bytes());
+    assert_eq!(memory[address(101)], word!(-4));
+
+    emulator.machine_mut().registers_mut().set_reg_i1(short!(3998));
+    step_at(&mut emulator, 0);
+
+    assert_eq!(emulator.machine().registers().reg_i1(), short!(4000));
+}
+
+#[test]
+fn move_of_nothing_does_nothing() {
+    for (line, ri1) in [("MOVE 0(0)", short!(5)), ("MOVE -1(0)", short!(-3))] {
+        let mut emulator = load_lines(&[line.to_owned()]);
+        emulator.machine_mut().registers_mut().set_reg_i1(ri1);
+        let mut recorder = Recorder::default();
+
+        assert_eq!(emulator.step_with(&mut recorder).unwrap(), Outcome::Executed, "{line}");
+
+        assert_eq!(emulator.machine().registers().reg_i1(), ri1, "{line}");
+        assert_eq!(emulator.clock(), 1, "{line}");
+        assert_eq!((recorder.reads, recorder.writes), (Vec::new(), Vec::new()), "{line}");
+    }
+}
+
+#[test]
+fn move_out_of_memory_faults_without_copying() {
+    let three = byte!(3);
+
+    for (line, ri1, kind) in [
+        ("MOVE 100(3)", short!(3999), FaultKind::MoveDestOutOfBounds(short!(3999), three)),
+        ("MOVE 100(3)", short!(3998), FaultKind::MoveDestOutOfBounds(short!(3998), three)),
+        ("MOVE 100(3)", short!(-1), FaultKind::MoveDestOutOfBounds(short!(-1), three)),
+        ("MOVE 3998(3)", short!(200), FaultKind::MoveSrcOutOfBounds(short!(3998), three)),
+        ("MOVE -1(3)", short!(200), FaultKind::MoveSrcOutOfBounds(short!(-1), three)),
+    ] {
+        let mut emulator = load_lines(&[line.to_owned()]);
+        emulator.machine_mut().registers_mut().set_reg_i1(ri1);
+        for i in [100, 101, 102, 3998] {
+            emulator.machine_mut().memory_mut()[address(i)] = word!(7);
+        }
+        let mut recorder = Recorder::default();
+
+        let fault = step_fault_with(&mut emulator, &mut recorder);
+
+        assert_eq!(fault.kind, kind, "{line} to {ri1}");
+        assert_eq!((recorder.reads, recorder.writes), (Vec::new(), Vec::new()), "{line}");
+    }
+}
+
+fn float(value: i32) -> Word {
+    machine::flot(Word::from_i32(value).unwrap()).0
+}
+
+/// A floating point number from its exponent and its four fraction bytes.
+fn flt(exponent: u32, fraction: u32) -> Word {
+    Word::from_i32(((exponent << 24) | fraction) as i32).unwrap()
+}
+
+#[test]
+fn float_operations_change_only_ra() {
+    let mut emulator = load(
+        " ORIG 0
+ ENTA 2
+ FLOT
+ STA 100
+ ENTA 3
+ FLOT
+ FADD 100
+ STA 101
+ ENTA 4
+ FLOT
+ FMUL 101
+ FIX
+ HLT
+ END 0",
+    );
+    emulator.machine_mut().registers_mut().set_reg_x(word!(-99));
+
+    finish(&mut emulator);
+
+    assert_eq!(emulator.machine().registers().reg_a(), word!(20));
+    assert_eq!(emulator.machine().registers().reg_x(), word!(-99));
+    assert_eq!(emulator.machine().memory()[address(101)], float(5));
+    assert!(!emulator.machine().overflow_toggle());
+
+    let x = word!(9);
+    check_arithmetic(&[
+        ("FADD 2000", [float(7), x, float(2)], [float(9), x], false),
+        ("FSUB 2000", [float(7), x, float(2)], [float(5), x], false),
+        ("FMUL 2000", [float(7), x, float(-2)], [float(-14), x], false),
+        ("FDIV 2000", [float(8), x, float(2)], [float(4), x], false),
+        ("FLOT", [word!(-7), x, float(2)], [float(-7), x], false),
+        ("FIX", [float(-7), x, float(2)], [word!(-7), x], false),
+    ]);
+}
+
+#[test]
+fn float_overflow_sets_the_toggle_without_faulting() {
+    let x = word!(9);
+    let huge = flt(63, 1 << 18);
+    let tiny = flt(0, 1 << 18);
+    let largest = flt(63, 63 << 18);
+    // Twice the largest, with its exponent modulo 64.
+    let doubled = flt(0, (1 << 18) | (62 << 12));
+
+    check_arithmetic(&[
+        ("FMUL 2000", [huge, x, huge], [flt(29, 1 << 18), x], true),
+        // Underflow.
+        ("FMUL 2000", [tiny, x, tiny], [flt(31, 1 << 18), x], true),
+        ("FADD 2000", [largest, x, largest], [doubled, x], true),
+        ("FSUB 2000", [largest, x, -largest], [doubled, x], true),
+        ("FDIV 2000", [huge, x, tiny], [flt(32, 1 << 18), x], true),
+        // rA is left as it was.
+        ("FIX", [huge, x, Word::POS_ZERO], [huge, x], true),
+    ]);
+}
+
+#[test]
+fn fdiv_by_zero_faults() {
+    // Zero is told by the fraction, whatever the sign and exponent.
+    for divisor in [Word::POS_ZERO, Word::NEG_ZERO, flt(33, 0)] {
+        let mut emulator = load(" ORIG 0\n FDIV 2000\n END 0");
+        emulator.machine_mut().registers_mut().set_reg_a(float(5));
+        emulator.machine_mut().memory_mut()[address(2000)] = divisor;
+        let mut recorder = Recorder::default();
+
+        let fault = step_fault_with(&mut emulator, &mut recorder);
+
+        assert_eq!(fault.kind, FaultKind::FloatDivisionByZero, "{divisor:?}");
+        assert_eq!(recorder.reads, Vec::new(), "{divisor:?}");
+    }
+}
+
+#[test]
+fn fcmp_reads_its_tolerance_from_location_0() {
+    let mut emulator = load(" ORIG 10\n FCMP 2000\n END 10");
+    // Numbers within half of the larger one's power of 64 are equal.
+    let half = word!(536870912);
+
+    for (ra, operand, tolerance, expected) in [
+        (float(64), float(63), Word::POS_ZERO, Ordering::Greater),
+        (float(63), float(64), Word::POS_ZERO, Ordering::Less),
+        (float(64), float(63), half, Ordering::Equal),
+        (float(-2), float(-2), Word::POS_ZERO, Ordering::Equal),
+    ] {
+        let machine = emulator.machine_mut();
+        machine.registers_mut().set_reg_a(ra);
+        machine.registers_mut().set_reg_x(word!(9));
+        machine.memory_mut()[address(0)] = tolerance;
+        machine.memory_mut()[address(2000)] = operand;
+        machine.set_comparison_indicator(match expected {
+            Ordering::Equal => Ordering::Less,
+            _ => Ordering::Equal,
+        });
+        machine.set_location(short!(10));
+        let mut recorder = Recorder::default();
+
+        emulator.step_with(&mut recorder).unwrap();
+
+        assert_eq!(emulator.machine().comparison_indicator(), expected, "{ra:?} {operand:?}");
+        assert_eq!(recorder.reads, [address(2000), address(0)]);
+        assert_eq!(recorder.writes, []);
+        assert_eq!(ra_rx(&emulator), [ra, word!(9)].map(Word::to_sign_bytes));
+        assert!(!emulator.machine().overflow_toggle());
+    }
+}
+
+#[test]
+fn arithmetic_operands_out_of_memory_fault() {
+    for op in ["ADD", "SUB", "MUL", "DIV", "FADD", "FSUB", "FMUL", "FDIV", "FCMP"] {
+        let mut emulator = load_lines(&[format!("{op} -1")]);
+        emulator.machine_mut().registers_mut().set_reg_a(float(5));
+        let mut recorder = Recorder::default();
+
+        let fault = step_fault_with(&mut emulator, &mut recorder);
+
+        assert_eq!(fault.kind, FaultKind::LoadMemoryOutOfBounds(short!(-1)), "{op}");
+        assert_eq!(recorder.reads, Vec::new(), "{op}");
+    }
+}
+
+#[test]
+fn arithmetic_reports_its_operand_read() {
+    for op in ["ADD", "SUB", "MUL", "DIV", "FADD", "FSUB", "FMUL", "FDIV"] {
+        let mut emulator = load_lines(&[format!("{op} 2000")]);
+        emulator.machine_mut().memory_mut()[address(2000)] = float(5);
+        let mut recorder = Recorder::default();
+
+        emulator.step_with(&mut recorder).unwrap();
+
+        assert_eq!(recorder.reads, [address(2000)], "{op}");
     }
 }

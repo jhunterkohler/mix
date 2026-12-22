@@ -451,7 +451,9 @@ pub fn src(ra: Word, rx: Word, bytes: u32) -> (Word, Word) {
 ///
 /// This behaves in the manner of the MIX `NUM` operation with `ra` as rA and `rx` as rX.
 ///
-/// Returns the new value of rA with the numeric code.
+/// Returns the new value of rA with the numeric code, and whether an overflow occurred, in order.
+/// The ten digits can be too large for a word, in which case the value is kept modulo the word's
+/// size.
 ///
 /// # Examples
 ///
@@ -464,11 +466,12 @@ pub fn src(ra: Word, rx: Word, bytes: u32) -> (Word, Word) {
 ///
 /// let ra = make_word(Sign::Minus, [0, 0, 31, 32, 39]);
 /// let rx = make_word(Sign::Plus, [37, 57, 47, 30, 30]);
-/// let new_ra = num::machine::num(ra, rx);
+/// let (new_ra, overflow) = num::machine::num(ra, rx);
 ///
 /// assert_eq!(new_ra, Word::try_from(-12977700).unwrap());
+/// assert_eq!(overflow, false);
 /// ```
-pub fn num(ra: Word, rx: Word) -> Word {
+pub fn num(ra: Word, rx: Word) -> (Word, bool) {
     const BYTE_MASK: u64 = Byte::VALUE_MASK as u64;
 
     let hi = ra.0 as u64;
@@ -487,7 +490,7 @@ pub fn num(ra: Word, rx: Word) -> Word {
 
     let repr = (value as u32 & Word::VALUE_MASK) | ra.mask_sign();
 
-    Word(repr)
+    (Word(repr), value > Word::VALUE_MASK as u64)
 }
 
 /// MIX convert to characters.

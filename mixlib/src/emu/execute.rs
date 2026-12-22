@@ -5,8 +5,9 @@ use std::ops::Neg;
 
 use crate::asm::{Instruction, InstructionIndex};
 use crate::emu::{FaultKind, IndexReg, Machine, MachineRegisters, Observer, Outcome, WordReg};
-use crate::mem::MemoryAddress;
-use crate::num::{FieldSpec, LocationCounter, Short, Word};
+use crate::field;
+use crate::mem::{MemoryAddress, MemoryRange};
+use crate::num::{Byte, FieldSpec, LocationCounter, Short, Word, machine};
 
 /// Computes M, or returns `None` if it does not fit in two bytes and a sign.
 ///
@@ -210,33 +211,36 @@ impl<'a, O: Observer> Execution<'a, O> {
             CMP6 { field, .. } => self.compare(field, regs.reg_i6())?,
             CMPX { field, .. } => self.compare(field, regs.reg_x())?,
 
-            ADD { .. }
-            | SUB { .. }
-            | MUL { .. }
-            | DIV { .. }
-            | NUM { .. }
-            | CHAR { .. }
-            | SLA { .. }
-            | SRA { .. }
-            | SLAX { .. }
-            | SRAX { .. }
-            | SLC { .. }
-            | SRC { .. }
-            | SLB { .. }
-            | SRB { .. }
-            | MOVE { .. }
-            | FADD { .. }
-            | FSUB { .. }
-            | FMUL { .. }
-            | FDIV { .. }
-            | FLOT { .. }
-            | FIX { .. }
-            | FCMP { .. }
-            | IN { .. }
-            | OUT { .. }
-            | IOC { .. }
-            | JBUS { .. }
-            | JRED { .. } => {
+            ADD { field, .. } => self.arithmetic(field, machine::add)?,
+            SUB { field, .. } => self.arithmetic(field, machine::sub)?,
+            MUL { field, .. } => self.mul(field)?,
+            DIV { field, .. } => self.div(field)?,
+            NUM { .. } => self.num(),
+            CHAR { .. } => {
+                let (a, x) = machine::char(regs.reg_a(), regs.reg_x());
+                self.set_ax(a, x);
+            }
+
+            SLA { .. } => self.shift_a(machine::sla)?,
+            SRA { .. } => self.shift_a(machine::sra)?,
+            SLAX { .. } => self.shift_ax(machine::slax)?,
+            SRAX { .. } => self.shift_ax(machine::srax)?,
+            SLC { .. } => self.shift_ax(machine::slc)?,
+            SRC { .. } => self.shift_ax(machine::src)?,
+            SLB { .. } => self.shift_ax(machine::slb)?,
+            SRB { .. } => self.shift_ax(machine::srb)?,
+
+            MOVE { field, .. } => self.move_words(field)?,
+
+            FADD { .. } => self.arithmetic(field!(0:5), machine::fadd)?,
+            FSUB { .. } => self.arithmetic(field!(0:5), machine::fsub)?,
+            FMUL { .. } => self.arithmetic(field!(0:5), machine::fmul)?,
+            FDIV { .. } => self.fdiv()?,
+            FLOT { .. } => self.set_a_with_overflow(machine::flot(regs.reg_a())),
+            FIX { .. } => self.set_a_with_overflow(machine::fix(regs.reg_a())),
+            FCMP { .. } => self.fcmp()?,
+
+            IN { .. } | OUT { .. } | IOC { .. } | JBUS { .. } | JRED { .. } => {
                 todo!("{} is not implemented", instruction.op())
             }
         }
@@ -302,6 +306,147 @@ impl<'a, O: Observer> Execution<'a, O> {
         let value = value.into().with_load(field);
 
         self.machine.set_comparison_indicator(value.cmp(&operand));
+        Ok(())
+    }
+
+    /// Sets rA, turning the overflow toggle on if it overflowed.
+    fn set_a_with_overflow(&mut self, (value, overflow): (Word, bool)) {
+        self.machine.registers_mut().set_reg_a(value);
+        if overflow {
+            self.machine.set_overflow_toggle(true);
+        }
+    }
+
+    fn set_ax(&mut self, a: Word, x: Word) {
+        let registers = self.machine.registers_mut();
+        registers.set_reg_a(a);
+        registers.set_reg_x(x);
+    }
+
+    /// Replaces rA by the result of `operation` on rA and the operand.
+    fn arithmetic(
+        &mut self,
+        field: FieldSpec,
+        operation: fn(Word, Word) -> (Word, bool),
+    ) -> Result<(), FaultKind> {
+        let operand = self.read_operand(field)?;
+        let ra = self.machine.registers().reg_a();
+
+        self.set_a_with_overflow(operation(ra, operand));
+        Ok(())
+    }
+
+    fn mul(&mut self, field: FieldSpec) -> Result<(), FaultKind> {
+        let operand = self.read_operand(field)?;
+        let (a, x) = machine::mul(self.machine.registers().reg_a(), operand);
+
+        self.set_ax(a, x);
+        Ok(())
+    }
+
+    fn div(&mut self, field: FieldSpec) -> Result<(), FaultKind> {
+        let operand = self.read_operand(field)?;
+        let registers = self.machine.registers();
+        let (a, x, overflow) = machine::div(registers.reg_a(), registers.reg_x(), operand);
+
+        self.set_ax(a, x);
+        if overflow {
+            self.machine.set_overflow_toggle(true);
+        }
+        Ok(())
+    }
+
+    fn num(&mut self) {
+        let registers = self.machine.registers();
+        let result = machine::num(registers.reg_a(), registers.reg_x());
+
+        self.set_a_with_overflow(result);
+    }
+
+    /// Returns M as the amount to shift by.
+    fn shift_amount(&self) -> Result<u32, FaultKind> {
+        if self.address.is_negative() {
+            Err(FaultKind::NegativeShift)
+        } else {
+            Ok(self.address.magnitude().into())
+        }
+    }
+
+    fn shift_a(&mut self, shift: fn(Word, u32) -> Word) -> Result<(), FaultKind> {
+        let amount = self.shift_amount()?;
+        let registers = self.machine.registers_mut();
+
+        registers.set_reg_a(shift(registers.reg_a(), amount));
+        Ok(())
+    }
+
+    fn shift_ax(&mut self, shift: fn(Word, Word, u32) -> (Word, Word)) -> Result<(), FaultKind> {
+        let amount = self.shift_amount()?;
+        let registers = self.machine.registers();
+        let (a, x) = shift(registers.reg_a(), registers.reg_x(), amount);
+
+        self.set_ax(a, x);
+        Ok(())
+    }
+
+    /// `MOVE`: copies F words from M to the address in rI1, then adds F to rI1.
+    fn move_words(&mut self, count: Byte) -> Result<(), FaultKind> {
+        let len = usize::from(count.to_u8());
+        // Moving nothing accesses nothing, wherever it would start.
+        if len == 0 {
+            return Ok(());
+        }
+
+        let to = self.machine.registers().reg_i1();
+        let source = MemoryRange::from_short_len(self.address, len)
+            .ok_or(FaultKind::MoveSrcOutOfBounds(self.address, count))?;
+        let destination = MemoryRange::from_short_len(to, len)
+            .ok_or(FaultKind::MoveDestOutOfBounds(to, count))?;
+        // As the destination is in memory, rI1 ends at most one past it.
+        let new_i1 = Short::try_from(destination.last.to_usize() + 1)
+            .map_err(|_| FaultKind::IncIndexOverflow)?;
+
+        // One word at a time, ascending, so that an overlapping move repeats words.
+        for (from, to) in source.to_range_usize().zip(destination.to_range_usize()) {
+            let (from, to) = (MemoryAddress::from_usize(from), MemoryAddress::from_usize(to));
+            let (from, to) = from.zip(to).expect("both ranges are in memory");
+
+            self.observer.read(from);
+            let new = self.machine.memory()[from];
+            self.observer.write(to, self.machine.memory()[to], new);
+            self.machine.memory_mut()[to] = new;
+        }
+
+        self.machine.registers_mut().set_index_reg(IndexReg::I1, new_i1);
+        Ok(())
+    }
+
+    fn fdiv(&mut self) -> Result<(), FaultKind> {
+        const FRACTION: u32 = (1 << 24) - 1;
+
+        // Not `read_operand`, as the value read can itself be a fault.
+        let address = self.operand_address()?;
+        let operand = self.machine.memory()[address];
+        // Zero fraction bytes are zero, whatever the exponent.
+        if operand.magnitude() & FRACTION == 0 {
+            return Err(FaultKind::FloatDivisionByZero);
+        }
+
+        self.observer.read(address);
+        let ra = self.machine.registers().reg_a();
+        self.set_a_with_overflow(machine::fdiv(ra, operand));
+        Ok(())
+    }
+
+    /// `FCMP`: compares rA and the operand, with the tolerance in location 0.
+    fn fcmp(&mut self) -> Result<(), FaultKind> {
+        let operand = self.read_operand(field!(0:5))?;
+        let zero = MemoryAddress::MIN;
+        self.observer.read(zero);
+
+        let tolerance = self.machine.memory()[zero];
+        let ra = self.machine.registers().reg_a();
+        self.machine.set_comparison_indicator(machine::fcmp(ra, operand, tolerance));
         Ok(())
     }
 
