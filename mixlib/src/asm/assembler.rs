@@ -170,6 +170,9 @@ pub enum AssemblyWarningKind {
         /// The symbol name.
         name: SymbolName,
     },
+    /// A `+`, `-`, `*` or `:` result did not fit in a word, so digits were lost.
+    #[error("arithmetic overflow")]
+    ArithmeticOverflow,
 }
 
 /// A likely mistake found during assembly.
@@ -836,13 +839,17 @@ impl<'a> Assembler<'a> {
                 .inspect_err(|()| error = true)
                 .unwrap_or_default();
 
+            let mut overflowed = false;
+            // Keeps the low word of a result, noting whether anything was lost.
+            let mut low = |(word, overflow): (Word, bool)| {
+                overflowed |= overflow;
+                word
+            };
+
             value = match bin_op {
-                ExprBinOp::Add => value.overflowing_add(rhs).0,
-                ExprBinOp::Sub => value.overflowing_sub(rhs).0,
-                // Get the low word of mul.
-                ExprBinOp::Mul => value.overflowing_mul(rhs).0,
-                // After an error the operands are only placeholders, so dividing them could give
-                // misleading errors.
+                ExprBinOp::Add => low(value.overflowing_add(rhs)),
+                ExprBinOp::Sub => low(value.overflowing_sub(rhs)),
+                ExprBinOp::Mul => low(value.overflowing_mul(rhs)),
                 ExprBinOp::Div | ExprBinOp::HighDiv if error => Word::POS_ZERO,
                 ExprBinOp::Div | ExprBinOp::HighDiv if rhs.is_zero() => {
                     self.err_division_by_zero(atomic_expr);
@@ -870,8 +877,17 @@ impl<'a> Assembler<'a> {
                 }
                 ExprBinOp::Colon => {
                     // value:rhs = 8 * value + rhs
-                    word!(8).overflowing_mul(value).0.overflowing_add(rhs).0
+                    let shifted = low(word!(8).overflowing_mul(value));
+
+                    low(shifted.overflowing_add(rhs))
                 }
+            };
+
+            if overflowed && !error {
+                let span = expr.span().with_end(atomic_expr.span().end);
+                let kind = AssemblyWarningKind::ArithmeticOverflow;
+
+                self.warnings.push(AssemblyWarning { span, kind });
             }
         }
 
@@ -2230,5 +2246,20 @@ mod tests {
     #[test]
     fn lines_after_end_leave_usage_unknown() {
         assert_eq!(warnings("X EQU 1\n END 0\n LDA X\n"), []);
+    }
+
+    #[test]
+    fn warns_when_arithmetic_loses_digits() {
+        let overflow = AssemblyWarningKind::ArithmeticOverflow;
+
+        for expr in
+            ["1000000000+1000000000", "-1000000000-1000000000", "100000*100000", "1000000000:0"]
+        {
+            let src = format!(" CON {expr}\n END 0\n");
+
+            assert_eq!(warnings(&src), [(overflow.clone(), expr)], "{expr}");
+        }
+
+        assert_eq!(warnings(" CON 1073741823+0\n CON 1//2\n CON 7/2\n END 0\n"), []);
     }
 }

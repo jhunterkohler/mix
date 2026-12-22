@@ -405,6 +405,11 @@ impl AssemblyWarning {
                 Explanation::new("unused-symbol", format!("symbol `{name}` is never used"))
                     .primary(span, "")
             }
+            AssemblyWarningKind::ArithmeticOverflow => {
+                Explanation::new("arithmetic-overflow", "result does not fit in a word")
+                    .primary(span, "only the low five bytes are kept")
+                    .note(format!("the largest value a word can hold is {}", Word::MAX))
+            }
         }
     }
 }
