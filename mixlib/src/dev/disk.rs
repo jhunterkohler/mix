@@ -1,0 +1,128 @@
+//! Disks and drums, units 8 through 15.
+
+use std::fmt;
+use std::io::{self, Read, Seek, SeekFrom, Write};
+
+use crate::dev::tape::{BLOCK_BYTES, decode_block, write_block};
+use crate::dev::{Device, DeviceError, DeviceKind, Transfer, check_block_size};
+use crate::num::{Short, Word};
+
+/// A disk or drum unit, whose blocks are numbered by rX. The sign of rX is ignored.
+///
+/// A block that has never been written reads as zeros. The only `IOC` is M = 0, which positions the
+/// unit at block rX.
+#[derive(Debug)]
+pub struct Disk<S: Read + Write + Seek> {
+    inner: S,
+}
+
+impl<S: Read + Write + Seek> Disk<S> {
+    /// Creates a disk unit holding `inner`.
+    pub fn new(inner: S) -> Self {
+        Self { inner }
+    }
+
+    fn seek_block(&mut self, number: Word) -> io::Result<()> {
+        let offset = u64::from(number.magnitude()) * BLOCK_BYTES as u64;
+        self.inner.seek(SeekFrom::Start(offset))?;
+        Ok(())
+    }
+}
+
+impl<S: Read + Write + Seek + fmt::Debug> Device for Disk<S> {
+    fn kind(&self) -> DeviceKind {
+        DeviceKind::Disk
+    }
+
+    fn input(&mut self, position: Word, block: &mut [Word]) -> Result<Transfer, DeviceError> {
+        check_block_size(self.kind(), block.len())?;
+        self.seek_block(position)?;
+
+        // Whatever lies past the end of `inner` has never been written, and stays zero.
+        let mut bytes = [0; BLOCK_BYTES];
+        let mut unread = &mut bytes[..];
+        io::copy(&mut (&mut self.inner).take(BLOCK_BYTES as u64), &mut unread)?;
+
+        decode_block(&bytes, block)?;
+        Ok(Transfer::Complete)
+    }
+
+    fn output(&mut self, position: Word, block: &[Word]) -> Result<(), DeviceError> {
+        check_block_size(self.kind(), block.len())?;
+        self.seek_block(position)?;
+        Ok(write_block(&mut self.inner, block)?)
+    }
+
+    fn control(&mut self, m: Short, position: Word) -> Result<(), DeviceError> {
+        if m.to_i16() != 0 {
+            return Err(DeviceError::invalid_control());
+        }
+
+        Ok(self.seek_block(position)?)
+    }
+
+    fn flush(&mut self) -> Result<(), DeviceError> {
+        Ok(self.inner.flush()?)
+    }
+}
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod tests {
+    use std::io::Cursor;
+
+    use super::*;
+    use crate::dev::test_util::word_range;
+
+    fn block_number(n: i32) -> Word {
+        Word::try_from(n).unwrap()
+    }
+
+    #[test]
+    fn disk_addresses_blocks_by_rx() {
+        let mut disk = Disk::new(Cursor::new(Vec::new()));
+        let first = word_range(0, 100);
+        let fourth = word_range(-100, 100);
+
+        disk.output(block_number(0), &first).unwrap();
+        disk.output(block_number(3), &fourth).unwrap();
+
+        let mut block = vec![Word::POS_ZERO; 100];
+        assert_eq!(disk.input(block_number(3), &mut block).unwrap(), Transfer::Complete);
+        assert_eq!(block, fourth);
+
+        disk.input(block_number(0), &mut block).unwrap();
+        assert_eq!(block, first);
+    }
+
+    #[test]
+    fn unwritten_disk_blocks_read_as_zeros() {
+        let mut disk = Disk::new(Cursor::new(Vec::new()));
+        disk.output(block_number(1), &word_range(1, 100)).unwrap();
+
+        for number in [0, 2, 9] {
+            let mut block = word_range(1, 100);
+            disk.input(block_number(number), &mut block).unwrap();
+            assert_eq!(block, [Word::POS_ZERO; 100]);
+        }
+    }
+
+    #[test]
+    fn disk_control_positions_by_whole_blocks() {
+        let mut disk = Disk::new(Cursor::new(Vec::new()));
+        disk.control(Short::POS_ZERO, block_number(2)).unwrap();
+        assert_eq!(disk.inner.position(), 800);
+    }
+
+    #[test]
+    fn nonzero_disk_ioc_is_an_error() {
+        let mut disk = Disk::new(Cursor::new(Vec::new()));
+
+        for m in [1, -1] {
+            let m = Short::from_i16(m).unwrap();
+            let error = disk.control(m, block_number(2)).unwrap_err();
+            assert_eq!(error.to_string(), "invalid IOC operation for this device");
+        }
+        assert_eq!(disk.inner.position(), 0);
+    }
+}
