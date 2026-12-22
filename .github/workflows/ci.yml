@@ -127,7 +127,7 @@ jobs:
       - run: cargo build --locked -p mixls
         working-directory: .
       # The runner has no display, so VS Code gets a virtual one.
-      - run: xvfb-run -a npm test:int
+      - run: xvfb-run -a npm run test:int
 
   # Builds everything that is shipped, for each platform it is shipped on.
   package:

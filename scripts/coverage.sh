@@ -6,7 +6,7 @@
 #
 # `all` also counts the `mixls` run by the VS Code tests toward Rust coverage.
 #
-# The Rust report needs nightly, for doc tests. `make install-tools` installs it.
+# The Rust report needs nightly, for doc tests. `make deps` installs it.
 
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -17,7 +17,7 @@ unset CARGO_TARGET_DIR
 need_rust_tools() {
     if ! command -v cargo-llvm-cov >/dev/null ||
         ! rustup run nightly rustc --version >/dev/null 2>&1; then
-        echo "Coverage needs cargo-llvm-cov and nightly Rust: run \`make install-tools\`." >&2
+        echo "Coverage needs cargo-llvm-cov and nightly Rust: run \`make deps\`." >&2
         exit 1
     fi
 }

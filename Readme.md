@@ -6,7 +6,7 @@ computer architecture and MIXAL (the MIX assembly language).
 ### Test coverage
 
 ```sh
-make install-tools     # once: cargo-llvm-cov and nightly Rust
+make deps              # once: cargo-llvm-cov, nightly Rust, npm packages
 make coverage          # everything
 make coverage-rust     # Rust only, in coverage/rust/
 make coverage-vscode   # the VS Code extension only, in coverage/vscode/

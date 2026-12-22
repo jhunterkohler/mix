@@ -150,7 +150,7 @@
         "bundle-server": "node scripts/bundle-server.mjs",
         "package": "node scripts/package.mjs",
         "test:unit": "npm run compile && node --test \"out/*.test.js\"",
-        "test:int": "npm run compile && node out/test/runtest.js",
+        "test:int": "npm run compile && node out/test/runTest.js",
         "test": "npm run test:unit && npm run test:int"
     },
     "dependencies": {
