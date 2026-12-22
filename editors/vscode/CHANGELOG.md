@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - The language server path, arguments and environment settings are now used.
+- `MOVE`, `FLOT`, `FIX`, `SLB`, `SRB`, `JSJ`, `JOV`, `JNOV`, `JAE`, `JAO`, `JXE` and `JXO` are now
+  highlighted as operations.
 
 ## [v1.1.0] - 2024-07-31
 
