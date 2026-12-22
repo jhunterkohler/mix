@@ -1,0 +1,12 @@
+* Warnings about symbols, expressions and addresses. This program assembles,
+* but each line with a remark is probably a mistake.
+UNUSED   EQU  5                       Never used.
+START    LDA  VALEU                   Never defined: VALUE is misspelled.
+         JMP  3F                      There is no later 3H.
+         LDX  4000                    Address outside memory.
+         MOVE 3999(2)                 Block runs past the end of memory.
+         SLA  -1                      Negative shift count.
+         HLT
+VALUE    CON  1                       Never used, due to the misspelling.
+         CON  1000000000+1000000000   Arithmetic overflow.
+         END  START

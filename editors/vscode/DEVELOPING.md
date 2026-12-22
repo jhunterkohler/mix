@@ -9,8 +9,8 @@ Open the repository root in VS Code and start the **Extension (debug)** launch c
 (F5). It builds `mixls` and the extension, then opens an Extension Development Host on the top-level
 [`examples`](../../examples) folder with other extensions disabled.
 
-The examples are valid and deliberately broken programs (`primes.mixal`, `bad-*.mixal`) for
-exercising diagnostics, hovers, completion and the rest. `examples/.vscode/settings.json` turns on
+The examples are a valid program (`primes.mixal`), programs with warnings (`warn-*.mixal`) and
+deliberately broken ones (`bad-*.mixal`) for exercising diagnostics, hovers, completion and the rest. `examples/.vscode/settings.json` turns on
 the optional inlay hints and code lenses so they can be seen.
 
 In development the extension runs the debug build at `target/debug/mixls`. Rebuild it with the

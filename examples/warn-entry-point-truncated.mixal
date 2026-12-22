@@ -1,0 +1,4 @@
+* Warning: the entry point drops the minus sign of the value after `END`.
+         ORIG 100
+START    HLT
+         END  -START         Execution starts at 100, not -100.

@@ -1,0 +1,8 @@
+* Warnings about device operations. This program assembles, but each line with
+* a remark cannot do what it says.
+START    IN   1000(18)       The line printer cannot input.
+         OUT  1000(16)       The card reader cannot output.
+         IOC  0(19)          The typewriter has no control operation.
+         IOC  1(18)          The line printer expects an address of zero.
+         HLT
+         END  START

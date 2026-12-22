@@ -1,0 +1,3 @@
+* Warning: nothing is assembled where execution starts.
+         HLT
+         END  100            The only instruction is at address 0.
