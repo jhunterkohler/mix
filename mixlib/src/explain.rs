@@ -22,6 +22,7 @@
 
 use crate::asm::{AssemblyError, AssemblyErrorKind, AssemblyWarning, AssemblyWarningKind};
 use crate::ast::{ParseError, ParseErrorKind};
+use crate::dev::{DeviceKind, DeviceUnit};
 use crate::num::Word;
 use crate::source::Span;
 use crate::symbol::Symbol;
@@ -130,6 +131,19 @@ fn describe_field(value: Word) -> String {
         format!("`({}:{})` (= {n})", n / 8, n % 8)
     } else {
         format!("`{value}`")
+    }
+}
+
+/// What to call the device at `unit`.
+fn device_name(unit: DeviceUnit) -> &'static str {
+    match unit.kind() {
+        DeviceKind::Tape => "a tape unit",
+        DeviceKind::Disk => "a disk unit",
+        DeviceKind::CardReader => "the card reader",
+        DeviceKind::CardPunch => "the card punch",
+        DeviceKind::LinePrinter => "the line printer",
+        DeviceKind::Terminal => "the typewriter terminal",
+        DeviceKind::PaperTape => "paper tape",
     }
 }
 
@@ -439,6 +453,27 @@ impl AssemblyWarning {
             )
             .primary(span, "this instruction cannot run")
             .help("memory addresses are 0 through 3999"),
+            AssemblyWarningKind::UnsupportedTransfer { unit, input } => {
+                let (op, direction) = if *input { ("IN", "input") } else { ("OUT", "output") };
+                let device = device_name(*unit);
+
+                Explanation::new("unsupported-transfer", format!("`{op}` on {device}"))
+                    .primary(span, format!("{device} does not support {direction}"))
+                    .note(format!("the unit number is {}", unit.to_usize()))
+            }
+            AssemblyWarningKind::UnsupportedControl { unit } => {
+                let device = device_name(*unit);
+
+                Explanation::new("ioc-unsupported-device", format!("`IOC` on {device}"))
+                    .primary(span, format!("{device} has no control operation"))
+                    .note("`IOC` applies to tape, disk, the line printer and paper tape")
+            }
+            AssemblyWarningKind::ControlAddress { unit, address } => Explanation::new(
+                "ioc-nonzero-address",
+                format!("`IOC` address should be zero for {}", device_name(*unit)),
+            )
+            .primary(span, format!("evaluates to {address}"))
+            .note("only a tape uses the address, as the number of blocks to skip"),
             AssemblyWarningKind::NegativeShift { count } => {
                 Explanation::new("negative-shift", format!("shift count {count} is negative"))
                     .primary(span, "this instruction cannot run")

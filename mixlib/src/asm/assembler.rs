@@ -13,7 +13,7 @@ use crate::ast::{
     APart, APartKind, AlfString, Ast, AtomicExpr, AtomicExprKind, Expr, ExprBinOp, FPart,
     FPartKind, IPart, IPartKind, Line, Loc, MixOpAddress, OpAddressKind, WValue,
 };
-use crate::dev::DeviceUnit;
+use crate::dev::{DeviceKind, DeviceUnit};
 use crate::mem::MemoryAddress;
 use crate::num::{Byte, FieldSpec, LocationCounter, Short, Sign, Word};
 use crate::source::Span;
@@ -200,6 +200,28 @@ pub enum AssemblyWarningKind {
         /// The length of the block.
         words: usize,
     },
+    /// `IN` names an output-only device, or `OUT` an input-only one.
+    #[error("device {} does not support this transfer", unit.to_usize())]
+    UnsupportedTransfer {
+        /// The device unit.
+        unit: DeviceUnit,
+        /// Whether the instruction is `IN` rather than `OUT`.
+        input: bool,
+    },
+    /// `IOC` names a device that has no control operation.
+    #[error("device {} has no control operation", unit.to_usize())]
+    UnsupportedControl {
+        /// The device unit.
+        unit: DeviceUnit,
+    },
+    /// `IOC` has a nonzero, unindexed address on a device where it should be zero.
+    #[error("control address {address} should be zero for device {}", unit.to_usize())]
+    ControlAddress {
+        /// The device unit.
+        unit: DeviceUnit,
+        /// The address of the instruction.
+        address: i16,
+    },
     /// A shift instruction has an unindexed negative count.
     #[error("shift count {count} is negative")]
     NegativeShift {
@@ -366,6 +388,40 @@ fn block_len(opcode: OpCode, field: Byte) -> usize {
             DeviceUnit::from_byte(field).map_or(1, |unit| unit.kind().block_size())
         }
         _ => 1,
+    }
+}
+
+/// The warning for an `IN`, `OUT` or `IOC` that its device cannot carry out, if there is one.
+fn device_warning(inst: Instruction, unindexed: bool) -> Option<AssemblyWarningKind> {
+    let opcode = inst.opcode();
+
+    if !matches!(opcode, OpCode::In | OpCode::Out | OpCode::IoControl) {
+        return None;
+    }
+
+    let unit = DeviceUnit::from_byte(inst.field())?;
+    let kind = unit.kind();
+    let address = inst.address().to_i16();
+
+    match opcode {
+        OpCode::In if !kind.supports_input() => {
+            Some(AssemblyWarningKind::UnsupportedTransfer { unit, input: true })
+        }
+        OpCode::Out if !kind.supports_output() => {
+            Some(AssemblyWarningKind::UnsupportedTransfer { unit, input: false })
+        }
+        OpCode::IoControl => match kind {
+            DeviceKind::CardReader | DeviceKind::CardPunch | DeviceKind::Terminal => {
+                Some(AssemblyWarningKind::UnsupportedControl { unit })
+            }
+            DeviceKind::Disk | DeviceKind::LinePrinter | DeviceKind::PaperTape
+                if unindexed && address != 0 =>
+            {
+                Some(AssemblyWarningKind::ControlAddress { unit, address })
+            }
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -548,7 +604,7 @@ impl<'a> Assembler<'a> {
         let outcome = self.assemble_lines();
         // After an error, addresses may be computed from placeholders.
         if outcome.is_some() {
-            self.warn_unusable_addresses();
+            self.warn_unusable_instructions();
         }
 
         // After an error, words that belong in memory may be missing.
@@ -608,17 +664,24 @@ impl<'a> Assembler<'a> {
         }
     }
 
-    /// Warn about unindexed instructions whose address cannot work.
-    fn warn_unusable_addresses(&mut self) {
+    /// Warn about instructions whose device or unindexed address cannot work.
+    fn warn_unusable_instructions(&mut self) {
         for (pos, span) in &self.instructions {
             let word = self.sections[pos.section_index].data[pos.section_offset];
             let Ok(inst) = Instruction::try_from(word) else { continue };
 
-            if inst.index() != InstructionIndex::None {
+            let unindexed = inst.index() == InstructionIndex::None;
+            let address = inst.address().to_i16();
+
+            // The unit is fixed by the instruction, so this holds even when it is indexed.
+            if let Some(kind) = device_warning(inst, unindexed) {
+                self.warnings.push(AssemblyWarning { span: *span, kind });
+            }
+
+            if !unindexed {
                 continue;
             }
 
-            let address = inst.address().to_i16();
             let kind = match inst.opcode() {
                 OpCode::Shift if address < 0 => {
                     AssemblyWarningKind::NegativeShift { count: address }
@@ -2464,7 +2527,7 @@ mod tests {
             " LDA -0",
             " LDA -1,1",
             " ENTA -1",
-            " IOC -1(18)",
+            " IOC -1(0)",
             " NOP 4095",
             " SLA -1,1",
         ] {
@@ -2522,5 +2585,51 @@ mod tests {
         }
 
         assert_eq!(warnings(" MOVE 3998(2)\n OUT 3976(18)\n END 0\n"), []);
+    }
+
+    #[test]
+    fn warns_about_a_transfer_the_device_cannot_make() {
+        let transfer = |unit, input| AssemblyWarningKind::UnsupportedTransfer { unit, input };
+
+        for (line, warning) in [
+            (" IN 100(17)", transfer(DeviceUnit::CardPunch, true)),
+            (" IN 100(18)", transfer(DeviceUnit::LinePrinter, true)),
+            (" OUT 100(16)", transfer(DeviceUnit::CardReader, false)),
+            (" OUT 100,1(16)", transfer(DeviceUnit::CardReader, false)),
+        ] {
+            let src = format!("{line}\n END 0\n");
+            let found: Vec<_> = warnings(&src).into_iter().map(|(w, _)| w).collect();
+
+            assert_eq!(found, [warning], "{line}");
+        }
+
+        assert_eq!(warnings(" IN 100(16)\n OUT 100(18)\n IN 100(20)\n OUT 100(20)\n END 0\n"), []);
+    }
+
+    #[test]
+    fn warns_about_a_control_operation_the_device_does_not_have() {
+        for (unit, device) in
+            [(16, DeviceUnit::CardReader), (17, DeviceUnit::CardPunch), (19, DeviceUnit::Terminal)]
+        {
+            let src = format!(" IOC 1({unit})\n END 0\n");
+            let warning = AssemblyWarningKind::UnsupportedControl { unit: device };
+
+            assert_eq!(warnings(&src), [(warning, "1")], "{unit}");
+        }
+    }
+
+    #[test]
+    fn warns_about_a_control_address_that_should_be_zero() {
+        for (unit, device) in
+            [(8, DeviceUnit::Disk0), (18, DeviceUnit::LinePrinter), (20, DeviceUnit::PaperTape)]
+        {
+            let src = format!(" IOC 1({unit})\n END 0\n");
+            let warning = AssemblyWarningKind::ControlAddress { unit: device, address: 1 };
+
+            assert_eq!(warnings(&src), [(warning, "1")], "{unit}");
+        }
+
+        // A tape skips by the address, and an indexed address is only known when running.
+        assert_eq!(warnings(" IOC -1(0)\n IOC 5(7)\n IOC 0(18)\n IOC 1,1(18)\n END 0\n"), []);
     }
 }
