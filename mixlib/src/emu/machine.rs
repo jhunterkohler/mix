@@ -1,120 +1,104 @@
 use std::cmp::Ordering;
 
 use crate::asm::Program;
-use crate::dev::{Device, DeviceList, DeviceUnit};
 use crate::emu::MachineRegisters;
-use crate::emu::bus::Bus;
 use crate::mem::Memory;
 use crate::num::Short;
 
+/// The state of a MIX computer: registers, flags, location and memory.
 #[derive(Debug)]
 pub struct Machine {
     registers: MachineRegisters,
     overflow_toggle: bool,
     comparison_indicator: Ordering,
-    bus: Bus,
+    memory: Memory,
     location: Short,
 }
 
 impl Machine {
-    pub fn new(devices: Option<DeviceList>) -> Self {
+    /// Creates a machine with everything zero, the toggle off and the indicator at equal.
+    pub fn new() -> Self {
         Self {
-            registers: MachineRegisters::default(),
-            overflow_toggle: Default::default(),
+            registers: MachineRegisters::new(),
+            overflow_toggle: false,
             comparison_indicator: Ordering::Equal,
-            bus: Bus::new(devices),
-            location: Short::default(),
+            memory: Memory::new(),
+            location: Short::POS_ZERO,
         }
     }
 
+    /// Returns the registers.
     pub fn registers(&self) -> &MachineRegisters {
         &self.registers
     }
 
+    /// Returns the registers, to be changed.
     pub fn registers_mut(&mut self) -> &mut MachineRegisters {
         &mut self.registers
     }
 
-    pub(crate) fn bus(&self) -> &Bus {
-        &self.bus
-    }
-
-    pub(crate) fn bus_mut(&mut self) -> &mut Bus {
-        &mut self.bus
-    }
-
+    /// Returns the memory.
     pub fn memory(&self) -> &Memory {
-        self.bus.memory()
+        &self.memory
     }
 
+    /// Returns the memory, to be changed.
     pub fn memory_mut(&mut self) -> &mut Memory {
-        self.bus.memory_mut()
+        &mut self.memory
     }
 
+    /// Returns the comparison indicator.
     pub fn comparison_indicator(&self) -> Ordering {
         self.comparison_indicator
     }
 
+    /// Sets the comparison indicator.
     pub fn set_comparison_indicator(&mut self, new_value: Ordering) {
         self.comparison_indicator = new_value;
     }
 
+    /// Returns whether the overflow toggle is on.
     pub fn overflow_toggle(&self) -> bool {
         self.overflow_toggle
     }
 
+    /// Turns the overflow toggle on or off.
     pub fn set_overflow_toggle(&mut self, new_value: bool) {
         self.overflow_toggle = new_value;
     }
 
+    /// Returns the location of the next instruction, which need not be a valid address.
     pub fn location(&self) -> Short {
         self.location
     }
 
+    /// Sets the location of the next instruction.
     pub fn set_location(&mut self, new_value: Short) {
         self.location = new_value;
     }
 
+    /// Returns everything to the state of a new machine.
     pub fn reset(&mut self) {
         self.registers.reset();
         self.overflow_toggle = false;
         self.comparison_indicator = Ordering::Equal;
-        self.bus.reset();
+        self.memory.reset();
         self.location = Short::POS_ZERO;
     }
 
+    /// Resets, copies in `program` and moves to its entry point.
     pub fn load_program(&mut self, program: &Program) {
         self.reset();
         self.location = program.entry_point().into();
 
         for section in program.sections() {
-            self.memory_mut()[section.range()].copy_from_slice(section.data());
+            self.memory[section.range()].copy_from_slice(section.data());
         }
-    }
-
-    pub fn get_device(&self, unit: DeviceUnit) -> Option<&dyn Device> {
-        self.bus.get_device(unit)
-    }
-
-    pub fn get_device_mut(&mut self, unit: DeviceUnit) -> Option<&mut dyn Device> {
-        self.bus.get_device_mut(unit)
-    }
-
-    pub fn take_device(&mut self, unit: DeviceUnit) -> Option<Box<dyn Device>> {
-        self.bus.take_device(unit)
-    }
-
-    pub fn replace_device(
-        &mut self,
-        unit: DeviceUnit,
-        dev: Box<dyn Device>,
-    ) -> Result<Option<Box<dyn Device>>, Box<dyn Device>> {
-        self.bus.replace_device(unit, dev)
     }
 }
 
 impl Default for Machine {
     fn default() -> Self {
-        Self::new(None)
+        Self::new()
     }
 }

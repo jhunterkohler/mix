@@ -21,7 +21,6 @@
 //! The device adapters included function synchronously and thus are always ready unlike real MIX
 //! hardware.
 
-use std::fmt;
 use std::io;
 use std::mem;
 
@@ -31,7 +30,7 @@ use crate::bin::Decode;
 use crate::bin::Encode;
 use crate::char::Char;
 use crate::num::Sign;
-use crate::num::{Byte, Short, Word};
+use crate::num::{Byte, Word};
 
 /// Whether a [`DeviceKind`] transfers binary words or MIX characters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -217,97 +216,6 @@ impl TryFrom<Byte> for DeviceUnit {
 
     fn try_from(value: Byte) -> std::result::Result<Self, Self::Error> {
         Self::try_from(usize::from(value))
-    }
-}
-
-/// An I/O device.
-///
-/// # Safety
-///
-/// Implementors must expose a buffer of exactly one block for the device's kind, and must not
-/// access that buffer while an operation is in progress.
-pub unsafe trait Device {
-    fn kind(&self) -> DeviceKind;
-
-    /// Returns the device's block buffer.
-    ///
-    /// # Safety
-    ///
-    /// The device must be idle: no operation may be in progress (see [`wait`](Device::wait)).
-    unsafe fn buf(&self) -> &[Word];
-
-    /// Returns the device's block buffer mutably.
-    ///
-    /// # Safety
-    ///
-    /// The device must be idle: no operation may be in progress (see [`wait`](Device::wait)).
-    unsafe fn buf_mut(&mut self) -> &mut [Word];
-
-    /// Starts an input operation that fills the buffer.
-    ///
-    /// # Safety
-    ///
-    /// The device must be idle, and the device kind must support input.
-    unsafe fn input(&mut self, block: Word);
-
-    /// Starts an output operation that drains the buffer.
-    ///
-    /// # Safety
-    ///
-    /// The device must be idle, and the device kind must support output.
-    unsafe fn output(&mut self, block: Word);
-
-    /// Performs a control operation.
-    ///
-    /// # Safety
-    ///
-    /// The device must be idle.
-    unsafe fn control(&mut self, arg: Short, block: Word);
-
-    fn wait(&mut self);
-
-    fn is_ready(&self) -> bool;
-}
-
-impl fmt::Debug for dyn Device {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("dyn Device")
-    }
-}
-
-const DEVICES_LEN: usize = DeviceUnit::MAX as usize + 1;
-
-#[derive(Debug, Default)]
-pub struct DeviceList {
-    devices: [Option<Box<dyn Device>>; DEVICES_LEN],
-}
-
-impl DeviceList {
-    pub fn get(&self, unit: DeviceUnit) -> Option<&dyn Device> {
-        self.devices[usize::from(unit)].as_deref()
-    }
-
-    pub fn get_mut(&mut self, unit: DeviceUnit) -> Option<&mut dyn Device> {
-        match &mut self.devices[usize::from(unit)] {
-            Some(dev) => Some(dev.as_mut()),
-            None => None,
-        }
-    }
-
-    pub fn take(&mut self, unit: DeviceUnit) -> Option<Box<dyn Device>> {
-        self.devices[usize::from(unit)].take()
-    }
-
-    pub fn replace(
-        &mut self,
-        unit: DeviceUnit,
-        dev: Box<dyn Device>,
-    ) -> Result<Option<Box<dyn Device>>, Box<dyn Device>> {
-        if dev.kind() == unit.kind() {
-            Ok(self.devices[usize::from(unit)].replace(dev))
-        } else {
-            Err(dev)
-        }
     }
 }
 
