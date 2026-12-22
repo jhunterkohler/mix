@@ -298,7 +298,7 @@ impl Document {
             return Vec::new();
         }
 
-        self.get_or_init_formatting().await.edits_in_lines(pos.line - 1, pos.line - 1)
+        self.get_or_init_formatting().await.rewrite_of_line(pos.line - 1).into_iter().collect()
     }
 
     /// Gets the hover at `pos`. The contents are Markdown if `markdown` is set, which the client

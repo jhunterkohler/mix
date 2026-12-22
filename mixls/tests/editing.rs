@@ -81,6 +81,42 @@ fn mixl_format(text: &str) -> String {
     mixlib::fmt::format_to_string(text)
 }
 
+async fn format_on_enter(text: &str, line: u32) -> String {
+    let mut client = open(text, Value::Null).await;
+    let edits = client
+        .request(
+            "textDocument/onTypeFormatting",
+            json!({ "textDocument": { "uri": URI }, "position": { "line": line, "character": 0 },
+                    "ch": "\n", "options": { "tabSize": 4, "insertSpaces": true } }),
+        )
+        .await
+        .unwrap();
+
+    apply(text, &edits)
+}
+
+/// A diff of the whole document can move text between lines, so that the edits of one line do not
+/// stand on their own.
+#[tokio::test]
+async fn formatting_one_line_of_similar_lines_changes_only_that_line() {
+    let text = "* demo\n  HLT\n  HLT\n";
+
+    assert_eq!(format_on_enter(text, 2).await, "* demo\n           HLT\n  HLT\n");
+    assert_eq!(format_on_enter(text, 3).await, "* demo\n  HLT\n           HLT\n");
+
+    let text = "\n\n  LDA 1,2\n\n";
+
+    assert_eq!(format_on_enter(text, 3).await, "\n\n           LDA  1,2\n\n");
+}
+
+/// Formatting the whole document removes these, but the user has only just typed them.
+#[tokio::test]
+async fn pressing_enter_keeps_blank_lines() {
+    let text = "           HLT\n\n\n";
+
+    assert_eq!(format_on_enter(text, 2).await, text);
+}
+
 #[tokio::test]
 async fn pressing_enter_formats_the_line_above() {
     let mut client = open(MESSY, Value::Null).await;
