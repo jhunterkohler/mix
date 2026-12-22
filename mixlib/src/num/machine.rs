@@ -403,7 +403,7 @@ pub fn srax(ra: Word, rx: Word, bytes: u32) -> (Word, Word) {
 /// assert_eq!(new_rx_3, make_word(Sign::Plus, [8, 9, 10, 1, 2]));
 /// ```
 pub fn slc(ra: Word, rx: Word, bytes: u32) -> (Word, Word) {
-    let lbits = 6 * (bytes % 5);
+    let lbits = 6 * (bytes % 10);
     let rbits = 60 - lbits;
     let uval = pack_udword(ra, rx);
 
@@ -440,7 +440,7 @@ pub fn slc(ra: Word, rx: Word, bytes: u32) -> (Word, Word) {
 /// assert_eq!(new_rx_3, make_word(Sign::Plus, [4, 5, 6, 7, 8]));
 /// ```
 pub fn src(ra: Word, rx: Word, bytes: u32) -> (Word, Word) {
-    let rbits = 6 * (bytes % 5);
+    let rbits = 6 * (bytes % 10);
     let lbits = 60 - rbits;
     let uval = pack_udword(ra, rx);
 
@@ -793,5 +793,24 @@ mod tests {
         // The difference carries into a higher exponent than either number has.
         assert_eq!(fcmp(float(40), float(-40), half), Ordering::Greater);
         assert_eq!(fcmp(float(-40), float(40), half), Ordering::Less);
+    }
+
+    /// Shifting around the ten bytes of rA and rX only comes full circle after ten.
+    #[test]
+    fn circular_shifts_by_five_bytes_swap_the_words() {
+        let ra = Word::try_from(1).unwrap();
+        let rx = Word::try_from(2).unwrap();
+
+        for bytes in [5, 15] {
+            assert_eq!(slc(ra, rx, bytes), (rx, ra), "slc {bytes}");
+            assert_eq!(src(ra, rx, bytes), (rx, ra), "src {bytes}");
+        }
+
+        for bytes in [0, 10] {
+            assert_eq!(slc(ra, rx, bytes), (ra, rx), "slc {bytes}");
+            assert_eq!(src(ra, rx, bytes), (ra, rx), "src {bytes}");
+        }
+
+        assert_eq!(slc(ra, rx, 6), src(ra, rx, 4));
     }
 }
