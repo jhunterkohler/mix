@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use mixlib::asm::{Program, SourceMapKind};
 use mixlib::debug::{Format, format_word};
 use mixlib::dev::DeviceUnit;
-use mixlib::emu::{Emulator, Fault, FaultKind, Machine, Outcome, RunOutcome};
+use mixlib::emu::{Emulator, Fault, Machine, Outcome, RunOutcome};
 use mixlib::mem::{Memory, MemoryAddress};
 use mixlib::num::{Short, Word};
 
@@ -371,10 +371,6 @@ pub fn run(
     drop(err);
 
     let location = lines.describe(emulator.machine().location());
-    let end_fault_unit = match &end {
-        End::Fault(Fault { kind: FaultKind::Device { unit, .. }, .. }) => Some(*unit),
-        _ => None,
-    };
     let mut exit = match end {
         End::Halted => Exit::Halted,
         End::Blocked(unit) => {
@@ -391,12 +387,7 @@ pub fn run(
         }
     };
 
-    // HLT flushes too, and its fault has already told of the same device.
-    let told = matches!(&end_fault_unit, Some(unit) if flushed.as_ref().is_err_and(|error| error.unit == *unit));
-
-    if let Err(error) = flushed
-        && !told
-    {
+    if let Err(error) = flushed {
         eprintln!("error: {error}");
         if exit == Exit::Halted {
             exit = Exit::Fault;
