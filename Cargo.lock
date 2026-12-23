@@ -579,6 +579,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "mixdap"
+version = "0.0.0"
+dependencies = [
+ "annotate-snippets",
+ "mixasm",
+ "mixlib",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "mixemu"
 version = "0.0.0"
 dependencies = [

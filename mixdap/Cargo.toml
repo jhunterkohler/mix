@@ -1,0 +1,23 @@
+[package]
+name = "mixdap"
+version = "0.0.0"
+edition = "2024"
+readme = "Readme.md"
+license = "MIT"
+repository = "https://github.com/jhunterkohler/mix/tree/master/mixdap"
+description = "MIX debug adapter"
+keywords = ["debugger", "dap", "mix", "mixal"]
+categories = ["development-tools::debugging", "emulators"]
+homepage = "https://github.com/jhunterkohler/mix"
+
+[dependencies]
+annotate-snippets = "0.11.5"
+mixasm = { version = ">=0.1,<1", path = "../mixasm" }
+mixlib = { version = ">=0.6,<1", path = "../mixlib" }
+serde_json = "1.0.157"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+[lints]
+workspace = true

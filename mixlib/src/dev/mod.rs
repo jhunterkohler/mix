@@ -26,6 +26,7 @@
 use std::fmt;
 use std::io;
 use std::mem;
+use std::str::FromStr;
 
 use thiserror::Error;
 
@@ -37,11 +38,13 @@ use crate::num::{Byte, Short, Word};
 
 mod character;
 mod disk;
+mod file;
 mod source;
 mod tape;
 
 pub use character::*;
 pub use disk::*;
+pub use file::*;
 pub use source::*;
 pub use tape::*;
 
@@ -100,6 +103,49 @@ impl DeviceKind {
     pub const fn supports_output(self) -> bool {
         use DeviceKind::*;
         !matches!(self, CardReader)
+    }
+
+    /// Returns the name the command line tools know this kind by: `tape`, `disk`, `cards`,
+    /// `punch`, `printer`, `term` or `paper`.
+    pub const fn name(self) -> &'static str {
+        use DeviceKind::*;
+        match self {
+            Tape => "tape",
+            Disk => "disk",
+            CardReader => "cards",
+            CardPunch => "punch",
+            LinePrinter => "printer",
+            Terminal => "term",
+            PaperTape => "paper",
+        }
+    }
+
+    /// Every kind, in the order of their units.
+    const ALL: [Self; 7] = [
+        Self::Tape,
+        Self::Disk,
+        Self::CardReader,
+        Self::CardPunch,
+        Self::LinePrinter,
+        Self::Terminal,
+        Self::PaperTape,
+    ];
+}
+
+/// Error returned when parsing a [`DeviceKind`] from a name that is not one.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[error("unknown kind `{0}`; expected tape, disk, cards, punch, printer, term or paper")]
+pub struct ParseDeviceKindError(String);
+
+impl FromStr for DeviceKind {
+    type Err = ParseDeviceKindError;
+
+    /// Parses a [name](Self::name).
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        Self::ALL
+            .into_iter()
+            .find(|kind| kind.name() == text)
+            .ok_or_else(|| ParseDeviceKindError(text.to_owned()))
     }
 }
 
@@ -195,6 +241,18 @@ impl DeviceUnit {
         }
     }
 
+    /// Returns the name the command line tools know this unit by: `tape0` to `tape7`, `disk0` to
+    /// `disk7`, or the [name of its kind](DeviceKind::name) for the others.
+    pub const fn name(self) -> &'static str {
+        const NAMES: [&str; 21] = [
+            "tape0", "tape1", "tape2", "tape3", "tape4", "tape5", "tape6", "tape7", "disk0",
+            "disk1", "disk2", "disk3", "disk4", "disk5", "disk6", "disk7", "cards", "punch",
+            "printer", "term", "paper",
+        ];
+
+        NAMES[self.to_usize()]
+    }
+
     pub fn iter() -> impl Iterator<Item = Self> {
         (Self::MIN as u8..=Self::MAX as u8)
             .into_iter()
@@ -229,6 +287,29 @@ impl TryFrom<Byte> for DeviceUnit {
 
     fn try_from(value: Byte) -> std::result::Result<Self, Self::Error> {
         Self::try_from(usize::from(value))
+    }
+}
+
+/// Error returned when parsing a [`DeviceUnit`] from text that is neither its number nor its
+/// name.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[error(
+    "unknown unit `{0}`; expected 0-20, tape0-tape7, disk0-disk7, cards, punch, printer, term or \
+     paper"
+)]
+pub struct ParseDeviceUnitError(String);
+
+impl FromStr for DeviceUnit {
+    type Err = ParseDeviceUnitError;
+
+    /// Parses a unit number or a [name](Self::name).
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let unit = match text.parse::<usize>() {
+            Ok(number) => Self::from_usize(number),
+            Err(_) => Self::iter().find(|unit| unit.name() == text),
+        };
+
+        unit.ok_or_else(|| ParseDeviceUnitError(text.to_owned()))
     }
 }
 
@@ -445,6 +526,58 @@ mod tests {
     use super::test_util::{text, words};
     use super::*;
     use crate::num::Short;
+
+    #[test]
+    fn units_by_number_and_name() {
+        let cases = [
+            ("0", Some(0)),
+            ("20", Some(20)),
+            ("21", None),
+            ("tape0", Some(0)),
+            ("tape7", Some(7)),
+            ("tape8", None),
+            ("disk0", Some(8)),
+            ("disk7", Some(15)),
+            ("disk", None),
+            ("cards", Some(16)),
+            ("punch", Some(17)),
+            ("printer", Some(18)),
+            ("term", Some(19)),
+            ("paper", Some(20)),
+            ("printer1", None),
+            ("tape01x", None),
+            ("", None),
+            ("-1", None),
+        ];
+
+        for (text, expected) in cases {
+            assert_eq!(
+                text.parse::<DeviceUnit>().ok().map(DeviceUnit::to_usize),
+                expected,
+                "{text:?}"
+            );
+        }
+        for unit in DeviceUnit::iter() {
+            assert_eq!(unit.name().parse(), Ok(unit));
+        }
+        assert_eq!(
+            "x".parse::<DeviceUnit>().unwrap_err().to_string(),
+            "unknown unit `x`; expected 0-20, tape0-tape7, disk0-disk7, cards, punch, printer, \
+             term or paper"
+        );
+    }
+
+    #[test]
+    fn kinds_by_name() {
+        for unit in DeviceUnit::iter() {
+            assert_eq!(unit.kind().name().parse(), Ok(unit.kind()));
+        }
+        assert!("disk0".parse::<DeviceKind>().is_err());
+        assert_eq!(
+            "x".parse::<DeviceKind>().unwrap_err().to_string(),
+            "unknown kind `x`; expected tape, disk, cards, punch, printer, term or paper"
+        );
+    }
 
     #[test]
     fn device_error_displays_its_message() {

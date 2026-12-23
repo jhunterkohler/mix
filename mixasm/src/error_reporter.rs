@@ -20,7 +20,7 @@ impl<'a> ErrorReporter<'a> {
     }
 
     /// Renders an explanation: the title, the labelled regions of the source, then the notes.
-    fn render(&self, severity: Level, explanation: &Explanation) -> String {
+    pub(crate) fn render(&self, severity: Level, explanation: &Explanation) -> String {
         let mut msg = severity.title(&explanation.title);
 
         if !explanation.labels.is_empty() {

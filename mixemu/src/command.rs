@@ -3,8 +3,6 @@
 use mixlib::debug::{Access, BreakpointId, Expression, Format, Location, LogTemplate};
 use mixlib::dev::DeviceUnit;
 
-use crate::cli::parse_unit;
-
 /// A command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
@@ -171,7 +169,9 @@ pub fn parse(line: &str) -> Result<Command, String> {
         "rwatch" => watch(&args, Access::Read)?,
         "awatch" => watch(&args, Access::ReadWrite)?,
         "cwatch" => watch(&args, Access::Change)?,
-        "dbreak" => Command::DeviceBreak(parse_unit(args.one("a unit")?)?),
+        "dbreak" => Command::DeviceBreak(
+            args.one("a unit")?.parse::<DeviceUnit>().map_err(|error| error.to_string())?,
+        ),
         "log" => {
             let (location, template) = split(rest);
             if template.is_empty() {

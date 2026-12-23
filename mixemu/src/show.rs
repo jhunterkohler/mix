@@ -11,8 +11,6 @@ use mixlib::mem::MemoryAddress;
 use mixlib::num::Word;
 use mixlib::symbol::Symbol;
 
-use crate::cli::unit_name;
-
 /// What a breakpoint is, as the user asked for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Kind {
@@ -304,7 +302,7 @@ pub fn devices(debugger: &Debugger) -> Vec<String> {
             Some(time) => format!("busy until {time}u"),
             None => "ready".to_owned(),
         };
-        lines.push(format!("{:<4}  {:<7}  {state}", unit.to_usize(), unit_name(unit)));
+        lines.push(format!("{:<4}  {:<7}  {state}", unit.to_usize(), unit.name()));
     }
     lines
 }
