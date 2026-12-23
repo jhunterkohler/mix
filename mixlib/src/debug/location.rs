@@ -34,9 +34,9 @@ pub enum Location {
     Line(usize),
     /// The value of a symbol.
     Label(SymbolName),
-    /// The value of the local symbol `dH` found from a line, where line 0 stands for the line of
-    /// the current location.
-    Local(SymbolIndex, Direction, usize),
+    /// The value of the local symbol `dH` found from a line, or from the line of the current
+    /// location if there is none.
+    Local(SymbolIndex, Direction, Option<usize>),
     /// An address.
     Address(MemoryAddress),
 }
@@ -74,12 +74,12 @@ fn parse(text: &str) -> Option<Location> {
         let index = SymbolIndex::from_usize(usize::from(digit - b'0'))?;
 
         match (kind, rest) {
-            (b'B', []) => return Some(Location::Local(index, Direction::Backward, 0)),
-            (b'F', []) => return Some(Location::Local(index, Direction::Forward, 0)),
+            (b'B', []) => return Some(Location::Local(index, Direction::Backward, None)),
+            (b'F', []) => return Some(Location::Local(index, Direction::Forward, None)),
             // Looking back from the line below finds a definition on the line itself.
             (b'H', [b'@', ..]) => {
                 let below = line(&text[3..])?.saturating_add(1);
-                return Some(Location::Local(index, Direction::Backward, below));
+                return Some(Location::Local(index, Direction::Backward, Some(below)));
             }
             _ => {}
         }
@@ -183,25 +183,25 @@ impl Debugger {
         &self,
         index: SymbolIndex,
         direction: Direction,
-        from: usize,
+        from: Option<usize>,
     ) -> Result<MemoryAddress, ResolveError> {
         symbol_address(self.local_value(index, direction, from)?)
     }
 
-    /// The value of the local symbol `dH` found from a line, where line 0 stands for the line of
-    /// the current location.
+    /// The value of the local symbol `dH` found from a line, or from the line of the current
+    /// location if there is none.
     pub(super) fn local_value(
         &self,
         index: SymbolIndex,
         direction: Direction,
-        from: usize,
+        from: Option<usize>,
     ) -> Result<Word, ResolveError> {
         let from = match from {
-            0 => self
+            Some(line) => line,
+            None => self
                 .current_address()
                 .and_then(|address| self.line_of(address))
                 .ok_or(ResolveError::NoCurrentLine)?,
-            line => line,
         };
         let source = self.source.as_deref().filter(|source| self.program.matches_source(source));
 

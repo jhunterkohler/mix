@@ -15,7 +15,8 @@
 //! ```
 //!
 //! Registers are `rA`, `rX`, `rI1` to `rI6` and `rJ`, and a local is `dB` or `dF`, taken from the
-//! current line.
+//! current line or the line given to [`Debugger::evaluate_from_line`]. A number is a decimal
+//! `i64`, and `-9223372036854775808` is one too, though its digits alone are not.
 
 use std::cmp::Ordering;
 use std::fmt;
@@ -361,16 +362,37 @@ impl<'a> Parser<'a> {
         self.depth += 1;
 
         let node = if self.eat("-") {
-            Node::Negate(Box::new(self.unary()?))
+            match self.smallest_number() {
+                Some(number) => self.with_field(Node::Number(number))?,
+                None => Node::Negate(Box::new(self.unary()?)),
+            }
         } else if self.eat("!") {
             Node::Not(Box::new(self.unary()?))
         } else {
             let value = self.value()?;
-            if self.eat("(") { Node::Field(Box::new(value), self.field()?) } else { value }
+            self.with_field(value)?
         };
 
         self.depth -= 1;
         Ok(node)
+    }
+
+    /// After a `-`, consumes the digits of `i64::MIN`, which only fit with the sign. Any other
+    /// number is negated as it is, so that `-0` is a word with a sign.
+    fn smallest_number(&mut self) -> Option<i64> {
+        let Some(Token::Word(digits)) = self.peek() else { return None };
+        if !digits.bytes().all(|b| b.is_ascii_digit()) || digits.parse::<i64>().is_ok() {
+            return None;
+        }
+        let number = format!("-{digits}").parse().ok()?;
+
+        self.next += 1;
+        Some(number)
+    }
+
+    /// `value`, with the field after it if there is one.
+    fn with_field(&mut self, value: Node) -> Result<Node, EvalError> {
+        Ok(if self.eat("(") { Node::Field(Box::new(value), self.field()?) } else { value })
     }
 
     /// The rest of a field after its `(`.
@@ -454,7 +476,33 @@ impl Debugger {
     ///
     /// The right side of `&&` and `||` is evaluated only if the left does not decide the result.
     pub fn evaluate(&self, expression: &Expression) -> Result<Value, EvalError> {
-        self.value_of(&expression.root)
+        self.value_of(&expression.root, None)
+    }
+
+    /// Computes the value of an expression as [`evaluate`](Self::evaluate) does, but finds the
+    /// locals `dB` and `dF` from `line`, counted from 1, rather than from the current line.
+    pub fn evaluate_from_line(
+        &self,
+        expression: &Expression,
+        line: usize,
+    ) -> Result<Value, EvalError> {
+        self.value_of(&expression.root, Some(line))
+    }
+
+    /// Reads what a place holds: what [`evaluate`](Self::evaluate) gives for the place's text.
+    pub fn read(&self, place: &Place) -> Value {
+        let machine = self.emulator.machine();
+
+        match *place {
+            Place::Register(reg) => Value::word(register_word(machine.registers(), reg)),
+            Place::Overflow => Value::number(machine.overflow_toggle().into()),
+            Place::Comparison => Value::number(machine.comparison_indicator() as i64),
+            Place::Location => Value::number(machine.location().into()),
+            Place::Memory(address, None) => Value::word(machine.memory()[address]),
+            Place::Memory(address, Some(field)) => {
+                Value::word(machine.memory()[address].with_load(field))
+            }
+        }
     }
 
     /// Finds the place that `text` names: a register, `ov`, `ci`, `loc`, or a word of memory given
@@ -486,7 +534,7 @@ impl Debugger {
     }
 
     fn memory_place(&self, address: &Node, field: Option<FieldSpec>) -> Result<Place, EvalError> {
-        let address = memory_address(self.value_of(address)?.number)?;
+        let address = memory_address(self.value_of(address, None)?.number)?;
 
         Ok(Place::Memory(address, field))
     }
@@ -542,31 +590,31 @@ impl Debugger {
         Ok(())
     }
 
-    fn value_of(&self, node: &Node) -> Result<Value, EvalError> {
-        let machine = self.emulator.machine();
-
+    /// The value of `node`, finding locals from the line `from`, or from the current line if
+    /// there is none.
+    fn value_of(&self, node: &Node, from: Option<usize>) -> Result<Value, EvalError> {
         Ok(match node {
             Node::Number(number) => Value::number(*number),
-            Node::Register(reg) => Value::word(register_word(machine.registers(), *reg)),
+            Node::Register(reg) => self.read(&Place::Register(*reg)),
             Node::Symbol(name) => {
                 let value = self.symbol_value(*name).ok_or(EvalError::UndefinedSymbol(*name))?;
                 Value::number(value.into())
             }
             Node::Local(index, direction) => {
-                Value::number(self.local_value(*index, *direction, 0)?.into())
+                Value::number(self.local_value(*index, *direction, from)?.into())
             }
-            Node::Overflow => Value::number(machine.overflow_toggle().into()),
-            Node::Comparison => Value::number(machine.comparison_indicator() as i64),
-            Node::Location => Value::number(machine.location().into()),
+            Node::Overflow => self.read(&Place::Overflow),
+            Node::Comparison => self.read(&Place::Comparison),
+            Node::Location => self.read(&Place::Location),
             Node::Clock => Value::number(
                 i64::try_from(self.emulator.clock()).map_err(|_| EvalError::Overflow)?,
             ),
             Node::Memory(address) => {
-                let address = memory_address(self.value_of(address)?.number)?;
-                Value::word(machine.memory()[address])
+                let address = memory_address(self.value_of(address, from)?.number)?;
+                self.read(&Place::Memory(address, None))
             }
             Node::Field(node, field) => {
-                let value = self.value_of(node)?;
+                let value = self.value_of(node, from)?;
                 if let Some(word) = value.word {
                     Value::word(word.with_load(*field))
                 } else {
@@ -576,18 +624,18 @@ impl Debugger {
                 }
             }
             Node::Negate(node) => {
-                let value = self.value_of(node)?;
+                let value = self.value_of(node, from)?;
                 match value.number.checked_neg().ok_or(EvalError::Overflow)? {
                     // Negating zero changes only its sign, which only a word can show.
                     0 => Value::word(-value.word.unwrap_or(Word::POS_ZERO)),
                     number => Value::number(number),
                 }
             }
-            Node::Not(node) => Value::number((!self.value_of(node)?.is_true()).into()),
+            Node::Not(node) => Value::number((!self.value_of(node, from)?.is_true()).into()),
             Node::Arithmetic(first, rest) => {
-                let mut total = self.value_of(first)?.number;
+                let mut total = self.value_of(first, from)?.number;
                 for (operator, operand) in rest {
-                    let operand = self.value_of(operand)?.number;
+                    let operand = self.value_of(operand, from)?.number;
                     let result = match operator {
                         Arithmetic::Add => total.checked_add(operand),
                         Arithmetic::Subtract => total.checked_sub(operand),
@@ -602,7 +650,8 @@ impl Debugger {
                 Value::number(total)
             }
             Node::Compare(left, operator, right) => {
-                let order = self.value_of(left)?.number.cmp(&self.value_of(right)?.number);
+                let order =
+                    self.value_of(left, from)?.number.cmp(&self.value_of(right, from)?.number);
                 Value::number(
                     match operator {
                         Comparison::Equal => order.is_eq(),
@@ -617,7 +666,7 @@ impl Debugger {
             }
             Node::And(operands) => {
                 for operand in operands {
-                    if !self.value_of(operand)?.is_true() {
+                    if !self.value_of(operand, from)?.is_true() {
                         return Ok(Value::number(0));
                     }
                 }
@@ -625,7 +674,7 @@ impl Debugger {
             }
             Node::Or(operands) => {
                 for operand in operands {
-                    if self.value_of(operand)?.is_true() {
+                    if self.value_of(operand, from)?.is_true() {
                         return Ok(Value::number(1));
                     }
                 }

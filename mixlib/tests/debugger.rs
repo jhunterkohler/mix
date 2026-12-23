@@ -5,7 +5,7 @@ use mixlib::ast::Ast;
 use mixlib::debug::{
     Access, BreakpointError, BreakpointId, BreakpointSpec, Change, Debugger, Direction, EvalError,
     Expression, Format, Frame, Hit, HitCondition, Location, LogTemplate, Options, Place,
-    ResolveError, Resolved, Resume, Stop, Value, Watched, format_word,
+    ResolveError, Resolved, Resume, Stop, Value, Watched, format_word, format_word_with_value,
 };
 use mixlib::dev::{DeviceKind, DeviceUnit, InputQueue, LinePrinter, SharedBuffer, Terminal};
 use mixlib::emu::{Emulator, IndexReg, IoOperation, Reg, Timing};
@@ -224,9 +224,9 @@ fn locations_parse() {
         ("12", Location::Line(12)),
         ("LOOP", label("LOOP")),
         ("1C", label("1C")),
-        ("2B", Location::Local(index(2), Direction::Backward, 0)),
-        ("2F", Location::Local(index(2), Direction::Forward, 0)),
-        ("2H@14", Location::Local(index(2), Direction::Backward, 15)),
+        ("2B", Location::Local(index(2), Direction::Backward, None)),
+        ("2F", Location::Local(index(2), Direction::Forward, None)),
+        ("2H@14", Location::Local(index(2), Direction::Backward, Some(15))),
         ("*3000", Location::Address(address(3000))),
     ];
     for (text, expected) in cases {
@@ -271,7 +271,7 @@ fn labels_locals_and_addresses_resolve() {
 
     let one = SymbolIndex::from_usize(1).unwrap();
     assert_eq!(
-        debugger.resolve(&Location::Local(one, Direction::Backward, 8)),
+        debugger.resolve(&Location::Local(one, Direction::Backward, Some(8))),
         Ok(resolved(3001, 5))
     );
 }
@@ -280,7 +280,7 @@ fn labels_locals_and_addresses_resolve() {
 fn locals_resolve_from_a_line() {
     let debugger = debugger(LOCALS);
     let two = SymbolIndex::from_usize(2).unwrap();
-    let from = |direction, line| debugger.resolve(&Location::Local(two, direction, line));
+    let from = |direction, line| debugger.resolve(&Location::Local(two, direction, Some(line)));
     let none = |direction, line| Err(ResolveError::NoLocal { index: two, direction, line });
 
     assert_eq!(from(Direction::Backward, 3), none(Direction::Backward, 3));
@@ -303,6 +303,28 @@ fn a_local_reference_without_a_line_is_from_the_current_location() {
 
     debugger.emulator_mut().machine_mut().set_location(mixlib::short!(0));
     assert_eq!(resolve(&debugger, "2B"), Err(ResolveError::NoCurrentLine));
+}
+
+#[test]
+fn locals_evaluate_from_a_given_line() {
+    let debugger = debugger(LOCALS);
+    let from = |text: &str, line| debugger.evaluate_from_line(&text.parse().unwrap(), line);
+
+    // At the entry point, on line 2, the next `2H` is on line 3.
+    assert_eq!(number(&debugger, "2F"), 3001);
+    // From line 4, it is `2H EQU *` on line 5.
+    assert_eq!(from("2F", 4).map(|value| value.number), Ok(3003));
+    assert_eq!(from("2B", 4).map(|value| value.number), Ok(3001));
+    assert_eq!(from("2F+1", 6).map(|value| value.number), Ok(3005));
+    let two = SymbolIndex::from_usize(2).unwrap();
+    assert_eq!(
+        from("2F", 7),
+        Err(EvalError::Local(ResolveError::NoLocal {
+            index: two,
+            direction: Direction::Forward,
+            line: 7
+        }))
+    );
 }
 
 #[test]
@@ -790,6 +812,56 @@ fn expressions_that_do_not_evaluate() {
 }
 
 #[test]
+fn the_smallest_number_is_a_literal() {
+    let debugger = stopped_loop();
+
+    assert_eq!(number(&debugger, "-9223372036854775808"), i64::MIN);
+    assert_eq!(number(&debugger, "1 + -9223372036854775808"), i64::MIN + 1);
+    assert_eq!(evaluate(&debugger, "--9223372036854775808"), Err(EvalError::Overflow));
+    assert_eq!(
+        "9223372036854775808".parse::<Expression>(),
+        Err(EvalError::NumberTooLarge("9223372036854775808".to_owned()))
+    );
+    assert_eq!(
+        "0-9223372036854775808".parse::<Expression>(),
+        Err(EvalError::NumberTooLarge("9223372036854775808".to_owned()))
+    );
+    assert_eq!(
+        "-9223372036854775809".parse::<Expression>(),
+        Err(EvalError::NumberTooLarge("9223372036854775809".to_owned()))
+    );
+}
+
+#[test]
+fn read_gives_what_a_place_holds() {
+    let mut debugger = stopped_loop();
+    let machine = debugger.emulator_mut().machine_mut();
+    machine.registers_mut().set_reg_a(word![-, 1, 2, 3, 4, 5]);
+    machine.memory_mut().store(address(100), word![+, 6, 7, 8, 9, 10], None);
+
+    let cases = [
+        (Place::Register(Reg::A), "rA"),
+        (Place::Register(Reg::I1), "rI1"),
+        (Place::Memory(address(100), Some(field!(1:2))), "[100](1:2)"),
+        (Place::Memory(address(100), None), "[100]"),
+        (Place::Overflow, "ov"),
+        (Place::Comparison, "ci"),
+        (Place::Location, "loc"),
+    ];
+    for (place, text) in cases {
+        assert_eq!(Ok(debugger.read(&place)), evaluate(&debugger, text), "{text}");
+        assert_eq!(debugger.place(text), Ok(place), "{text}");
+    }
+    // As a place, a bare address is a word of memory.
+    assert_eq!(debugger.place("100(1:2)"), Ok(Place::Memory(address(100), Some(field!(1:2)))));
+    assert_eq!(debugger.read(&Place::Register(Reg::A)).word, Some(word![-, 1, 2, 3, 4, 5]));
+    assert_eq!(
+        debugger.read(&Place::Memory(address(100), Some(field!(1:2)))).word,
+        Some(word![+, 0, 0, 0, 6, 7])
+    );
+}
+
+#[test]
 fn an_expression_keeps_its_text() {
     let expression: Expression = " [X] + 1 ".parse().unwrap();
 
@@ -907,6 +979,13 @@ fn expression_values_format_in_each_format() {
     assert_eq!(format_word(mixlib::num::machine::flot(word!(-3)).0, Format::Float), "-3.0");
     // No operation has this code with this field.
     assert_eq!(format_word(value, Format::Instruction), "?");
+}
+
+#[test]
+fn format_word_with_value_shows_bytes_and_number() {
+    assert_eq!(format_word_with_value(word!(-5)), "- 00 00 00 00 05 = -5");
+    assert_eq!(format_word_with_value(word!(5)), "+ 00 00 00 00 05 = 5");
+    assert_eq!(format_word_with_value(word!(-0)), "- 00 00 00 00 00 = -0");
 }
 
 #[test]
@@ -1480,6 +1559,19 @@ fn in_sub2() -> Debugger {
     fired(resume(&mut debugger));
     debugger.remove(id);
     debugger
+}
+
+#[test]
+fn labels_by_address() {
+    let debugger = debugger(CALLS);
+    let name = |name: &str| name.parse::<SymbolName>().unwrap();
+
+    assert_eq!(debugger.label(address(3000)), Some(&name("MAIN")));
+    assert_eq!(debugger.label(address(3003)), Some(&name("SUB1")));
+    assert_eq!(debugger.label(address(3006)), Some(&name("EXIT1")));
+    // `JMP SUB2` is on a line without a label.
+    assert_eq!(debugger.label(address(3004)), None);
+    assert_eq!(debugger.label(address(100)), None);
 }
 
 #[test]

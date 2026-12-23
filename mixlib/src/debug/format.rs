@@ -51,6 +51,18 @@ pub fn format_word(word: Word, format: Format) -> String {
     }
 }
 
+/// Shows `word` as its sign and bytes, then its value in decimal.
+///
+/// ```
+/// use mixlib::debug::format_word_with_value;
+/// use mixlib::word;
+///
+/// assert_eq!(format_word_with_value(word!(-5)), "- 00 00 00 00 05 = -5");
+/// ```
+pub fn format_word_with_value(word: Word) -> String {
+    format!("{} = {}", format_word(word, Format::Word), format_word(word, Format::Decimal))
+}
+
 fn format_instruction(word: Word) -> String {
     let Ok(instruction) = Instruction::try_from(word) else {
         return "?".to_owned();

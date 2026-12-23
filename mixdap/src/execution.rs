@@ -5,10 +5,11 @@ use std::io::{self, Write};
 use std::iter;
 use std::path::Path;
 
-use mixlib::debug::{Debugger, Format, Hit, Location, Resume, Stop, format_word};
+use mixlib::debug::{
+    Debugger, Format, Hit, Location, Resume, Stop, format_word, format_word_with_value,
+};
 use mixlib::emu::Fault;
 use mixlib::mem::MemoryAddress;
-use mixlib::num::Word;
 use serde_json::{Value, json};
 
 use crate::protocol::Request;
@@ -173,17 +174,14 @@ impl<W: Write> Session<W> {
 
     /// Writes what the watchpoints among `hits` saw to the console.
     fn show_changes(&mut self, hits: &[Hit]) -> io::Result<()> {
-        let show = |word: Word| {
-            format!("{} = {}", format_word(word, Format::Word), format_word(word, Format::Decimal))
-        };
         for hit in hits {
             for change in &hit.changes {
                 let text = format!(
                     "breakpoint {}: {} was {}, is {}\n",
                     self.breakpoints.client_id(hit.id),
                     change.target,
-                    show(change.old),
-                    show(change.new)
+                    format_word_with_value(change.old),
+                    format_word_with_value(change.new)
                 );
                 self.output("console", &text)?;
             }

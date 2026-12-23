@@ -4,8 +4,9 @@
 use std::cmp::Ordering;
 use std::io::{self, Write};
 
-use mixlib::asm::SourceMapKind;
-use mixlib::debug::{Debugger, Expression, Format, Place, Value as Evaluated, format_word};
+use mixlib::debug::{
+    Debugger, Expression, Format, Place, Value as Evaluated, format_word, format_word_with_value,
+};
 use mixlib::dev::DeviceUnit;
 use mixlib::mem::MemoryAddress;
 use mixlib::num::{Short, Sign, Word};
@@ -46,11 +47,6 @@ pub enum Container {
     Value(Word),
 }
 
-/// Shows a word as `+ 00 00 00 00 05 = 5`.
-fn show(word: Word) -> String {
-    format!("{} = {}", format_word(word, Format::Word), format_word(word, Format::Decimal))
-}
-
 /// Shows the parts of a word that an instruction has, as `(0:2) = 3000, (3:3) = 0, ...`.
 fn fields(word: Word) -> String {
     let [b1, b2, b3, b4, b5] = word.bytes().map(|byte| i32::from(byte.to_u8()));
@@ -73,35 +69,6 @@ fn to_word(value: Evaluated) -> Result<Word, String> {
         None => Word::try_from(value.number)
             .map_err(|_| format!("{} does not fit in a word", value.number)),
     }
-}
-
-/// Reads what a place holds.
-fn read(debugger: &Debugger, place: Place) -> Evaluated {
-    let expression: Expression = place.to_string().parse().expect("a place is an expression");
-
-    debugger.evaluate(&expression).expect("a place can be read")
-}
-
-/// The label on the line that put the word at `address` in memory.
-fn label(debugger: &Debugger, address: MemoryAddress) -> Option<String> {
-    let program = debugger.program();
-    let entry = program
-        .debug_info()
-        .source_map()
-        .iter()
-        .find(|entry| entry.address() == address && entry.kind() != SourceMapKind::Generated)?;
-    let line = entry.line_span();
-
-    program.debug_info().symbols().iter().find_map(|info| match info.symbol() {
-        Symbol::NonLocal(name)
-            if info
-                .definition()
-                .is_some_and(|span| (line.start..line.end).contains(&span.start)) =>
-        {
-            Some(name.to_string())
-        }
-        _ => None,
-    })
 }
 
 /// The names and values of the symbols the program defines, by name.
@@ -139,7 +106,9 @@ impl<W: Write> Session<W> {
         let debugger = self.debugger()?;
         let calls = debugger.call_stack();
         let program = debugger.program();
-        let outermost = label(debugger, program.entry_point()).unwrap_or_else(|| "main".into());
+        let outermost = debugger
+            .label(program.entry_point())
+            .map_or_else(|| "main".to_owned(), ToString::to_string);
 
         // Each frame's call site is in the function of the frame outside it.
         let mut frames = vec![debugger.emulator().machine().location()];
@@ -283,8 +252,7 @@ impl<W: Write> Session<W> {
                 })
                 .collect(),
             Container::Word(place) => {
-                let word = read(debugger, place);
-                views(word.word.expect("a place holds a word"))
+                views(debugger.read(&place).word.expect("a register or a word holds a word"))
             }
             Container::Value(word) => views(word),
         })
@@ -292,11 +260,11 @@ impl<W: Write> Session<W> {
 
     /// A variable showing the word in a place, which expands to the ways of showing it.
     fn word_variable(&mut self, name: &str, place: Place) -> Value {
-        let word = self.debugger.as_ref().and_then(|debugger| read(debugger, place).word);
+        let word = self.debugger.as_ref().and_then(|debugger| debugger.read(&place).word);
 
         json!({
             "name": name,
-            "value": word.map_or_default(show),
+            "value": word.map_or_default(format_word_with_value),
             "evaluateName": place.to_string(),
             "variablesReference": self.reference(Container::Word(place)),
         })
@@ -340,8 +308,10 @@ impl<W: Write> Session<W> {
         let place = self.debugger()?.place(expression).map_err(|error| error.to_string())?;
 
         self.assign(place, arguments["value"].as_str().unwrap_or_default())?;
-        let value = read(self.debugger()?, place);
-        Ok(json!({ "value": value.word.map_or_else(|| value.number.to_string(), show) }))
+        let value = self.debugger()?.read(&place);
+        Ok(json!({
+            "value": value.word.map_or_else(|| value.number.to_string(), format_word_with_value)
+        }))
     }
 
     /// Stores the value of an expression in a place.
@@ -369,29 +339,42 @@ impl<W: Write> Session<W> {
         }
 
         let hover = arguments["context"] == "hover";
-        let result = self.value_of(text, hover);
+        // A hover in the program's source finds `dB` and `dF` from the hovered line.
+        let line = (hover
+            && self.known_source().is_some()
+            && self.is_program_source(&arguments["source"]))
+        .then(|| self.client.line_from(&arguments["line"]))
+        .flatten();
+        let result = self.value_of(text, hover, line);
         match result {
             Ok(body) => self.respond(request, body),
             Err(message) => self.fail(request, message),
         }
     }
 
-    /// The value of an expression. Hovering on a symbol that is an address shows the word there
-    /// too.
-    fn value_of(&mut self, text: &str, hover: bool) -> Result<Value, String> {
+    /// The value of an expression, finding `dB` and `dF` from `line` if there is one. Hovering on
+    /// a symbol that is an address shows the word there too.
+    fn value_of(&mut self, text: &str, hover: bool, line: Option<usize>) -> Result<Value, String> {
         let debugger = self.debugger()?;
         let expression: Expression = text.parse().map_err(|error| format!("{error}"))?;
-        let value = debugger.evaluate(&expression).map_err(|error| error.to_string())?;
+        let value = match line {
+            Some(line) => debugger.evaluate_from_line(&expression, line),
+            None => debugger.evaluate(&expression),
+        };
+        let value = value.map_err(|error| error.to_string())?;
 
         let symbol = SymbolName::from_bytes(text.trim().as_bytes()).is_ok();
         let address = MemoryAddress::try_from(value.number).ok().filter(|_| hover && symbol);
         let (result, container) = match (address, value.word) {
             (Some(address), _) => {
                 let place = Place::Memory(address, None);
-                let word = read(debugger, place).word.expect("memory holds words");
-                (format!("{address}: {}", show(word)), Some(Container::Word(place)))
+                let word = debugger.read(&place).word.expect("memory holds words");
+                (
+                    format!("{address}: {}", format_word_with_value(word)),
+                    Some(Container::Word(place)),
+                )
             }
-            (None, Some(word)) => (show(word), Some(Container::Value(word))),
+            (None, Some(word)) => (format_word_with_value(word), Some(Container::Value(word))),
             (None, None) => (value.number.to_string(), None),
         };
 
@@ -480,8 +463,8 @@ impl<W: Write> Session<W> {
             instruction.insert("address".into(), hex(address).into());
             instruction.insert("instructionBytes".into(), format_word(word, Format::Word).into());
             instruction.insert("instruction".into(), format_word(word, Format::Instruction).into());
-            if let Some(label) = label(debugger, address) {
-                instruction.insert("symbol".into(), label.into());
+            if let Some(label) = debugger.label(address) {
+                instruction.insert("symbol".into(), label.to_string().into());
             }
             let mut place = self.place(address);
             place.remove("instructionReference");

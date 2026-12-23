@@ -4,7 +4,8 @@ use std::cmp::Ordering;
 use std::fmt::Write as _;
 
 use mixlib::debug::{
-    Access, Breakpoint, Change, Debugger, Format, Frame, HitCondition, Resolved, Value, format_word,
+    Access, Breakpoint, Change, Debugger, Format, Frame, HitCondition, Resolved, Value,
+    format_word, format_word_with_value,
 };
 use mixlib::dev::DeviceUnit;
 use mixlib::mem::MemoryAddress;
@@ -108,7 +109,7 @@ pub fn resolved(resolved: Resolved) -> String {
 
 /// Shows a word as `+ 00 00 00 00 01 = 1`.
 pub fn word(word: Word) -> String {
-    format!("{} = {}", format_word(word, Format::Word), format_word(word, Format::Decimal))
+    format_word_with_value(word)
 }
 
 /// Shows what a watchpoint saw, one line for each part.

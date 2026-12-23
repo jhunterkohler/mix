@@ -201,6 +201,59 @@ fn evaluate_hover() {
     client.error("evaluate", json!({ "expression": "1 +", "context": "watch" }));
 }
 
+/// `2H` is 3001 on line 3 and 3003 on line 5. `START` is 3000 on line 2.
+const LOCALS: &str = "          ORIG 3000
+START     ENTA 0
+2H        ENTA 1
+          ENTA 2
+2H        ENTA 3
+          HLT
+          END  START
+";
+
+#[test]
+fn hovering_a_local_reference_finds_it_from_the_hovered_line() {
+    let dir = TempDir::new().unwrap();
+    let path = program(dir.path(), "locals.mixal", LOCALS);
+    let mut client = Client::at_entry(&path);
+    let evaluate = |client: &mut Client, arguments: Value| {
+        let mut all = json!({ "expression": "2F" });
+        all.as_object_mut().unwrap().extend(arguments.as_object().unwrap().clone());
+        client.ok("evaluate", all)["result"].clone()
+    };
+
+    // From the entry point on line 2, the next `2H` is on line 3.
+    assert_eq!(client.evaluate("2F", "hover")["result"], "3001");
+    let source = json!({ "path": path });
+    assert_eq!(
+        evaluate(&mut client, json!({ "context": "hover", "line": 4, "source": source })),
+        "3003"
+    );
+    // Only a hover in the program's source is found from its line.
+    let other = json!({ "path": dir.path().join("other.mixal") });
+    assert_eq!(
+        evaluate(&mut client, json!({ "context": "hover", "line": 4, "source": other })),
+        "3001"
+    );
+    assert_eq!(
+        evaluate(&mut client, json!({ "context": "watch", "line": 4, "source": source })),
+        "3001"
+    );
+
+    // The line is in the client's numbering.
+    let (mut client, response) = Client::configured(
+        Client::initialized_with(json!({ "linesStartAt1": false })),
+        json!({ "program": path, "stopOnEntry": true }),
+        |_| {},
+    );
+    assert_eq!(response["success"], true, "{response}");
+    client.stopped();
+    assert_eq!(
+        evaluate(&mut client, json!({ "context": "hover", "line": 3, "source": source })),
+        "3003"
+    );
+}
+
 #[test]
 fn completions() {
     let dir = TempDir::new().unwrap();

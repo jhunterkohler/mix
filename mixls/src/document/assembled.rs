@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use mixlib::asm::{Instruction, InstructionIndex, Program, SourceMapKind};
+use mixlib::debug::{self, Format};
 use mixlib::mem::MemoryAddress;
 use mixlib::num::{Sign, Word};
 use mixlib::source::Span;
@@ -55,9 +56,7 @@ impl AssembledLines {
 
 /// Formats a word as its sign and five bytes, like `+ 31 16 01 13 08`.
 pub fn format_word(word: Word) -> String {
-    let [b1, b2, b3, b4, b5] = word.bytes().map(mixlib::num::Byte::to_u8);
-
-    format!("{} {b1:02} {b2:02} {b3:02} {b4:02} {b5:02}", word.sign())
+    debug::format_word(word, Format::Word)
 }
 
 /// The field `f` written as `(L:R)`.

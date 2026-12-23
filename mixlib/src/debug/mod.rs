@@ -12,7 +12,7 @@ use crate::dev::DeviceUnit;
 use crate::emu::{Emulator, Fault, Outcome};
 use crate::mem::MemoryAddress;
 use crate::num::Short;
-use crate::symbol::SymbolName;
+use crate::symbol::{Symbol, SymbolName};
 
 mod breakpoint;
 mod expr;
@@ -150,8 +150,7 @@ impl Debugger {
     /// local symbols on lines that put nothing in memory, and is not used for that if it does not
     /// [match](Program::matches_source) the program.
     pub fn new(emulator: Emulator, program: Program, source: Option<String>) -> Self {
-        let lines = lines(&program);
-        let labels = stack::labels(&program);
+        let (lines, labels) = lines_and_labels(&program);
 
         let mut debugger = Self {
             emulator,
@@ -198,8 +197,7 @@ impl Debugger {
         program: Program,
         source: Option<String>,
     ) -> Vec<(Breakpoint, ResolveError)> {
-        self.lines = lines(&program);
-        self.labels = stack::labels(&program);
+        (self.lines, self.labels) = lines_and_labels(&program);
         self.program = program;
         self.source = source;
         self.restart();
@@ -257,6 +255,11 @@ impl Debugger {
     /// Returns the line that put a word at `address`. The words `END` adds have none.
     pub fn line_of(&self, address: MemoryAddress) -> Option<usize> {
         self.lines.get(&address).copied()
+    }
+
+    /// Returns the label of the line that put a word at `address`, if the line has one.
+    pub fn label(&self, address: MemoryAddress) -> Option<&SymbolName> {
+        self.labels.get(&address)
     }
 
     /// Returns the address of the last instruction executed by [`resume`](Self::resume), which
@@ -413,13 +416,37 @@ impl Debugger {
     }
 }
 
-/// The line, counting from 1, of each word that a line of `program`'s source put in memory.
-fn lines(program: &Program) -> FxHashMap<MemoryAddress, usize> {
-    program
-        .debug_info()
-        .source_map()
+/// The line, counting from 1, of each word that a line of `program`'s source put in memory, and
+/// the label of each such line that has one, by address.
+fn lines_and_labels(
+    program: &Program,
+) -> (FxHashMap<MemoryAddress, usize>, FxHashMap<MemoryAddress, SymbolName>) {
+    let debug_info = program.debug_info();
+    let mut lines = FxHashMap::default();
+    let mut spans = FxHashMap::default();
+
+    for entry in debug_info.source_map() {
+        if entry.kind() == SourceMapKind::Generated {
+            continue;
+        }
+        spans.insert(entry.address(), entry.line_span());
+        // A damaged program can number a line past what a line number can count.
+        if let Some(line) = entry.line_no().checked_add(1) {
+            lines.insert(entry.address(), line);
+        }
+    }
+
+    let labels = debug_info
+        .symbols()
         .iter()
-        .filter(|entry| entry.kind() != SourceMapKind::Generated)
-        .filter_map(|entry| Some((entry.address(), entry.line_no().checked_add(1)?)))
-        .collect()
+        .filter_map(|info| {
+            let Symbol::NonLocal(name) = info.symbol() else { return None };
+            let address = MemoryAddress::try_from(info.value()).ok()?;
+            let (line, definition) = (spans.get(&address)?, info.definition()?);
+
+            (line.start..line.end).contains(&definition.start).then_some((address, name))
+        })
+        .collect();
+
+    (lines, labels)
 }

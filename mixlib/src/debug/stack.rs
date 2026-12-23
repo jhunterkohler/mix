@@ -6,12 +6,9 @@
 //! [`Debugger::call_stack`]. Coroutines and other computed jumps can still leave a frame or pop one
 //! too soon: the stack is a display aid, and execution never depends on it.
 
-use rustc_hash::FxHashMap;
-
-use crate::asm::{Instruction, InstructionIndex, Op, OpCode, Program, SourceMapKind};
+use crate::asm::{Instruction, InstructionIndex, Op, OpCode};
 use crate::emu::indexed_address;
 use crate::mem::MemoryAddress;
-use crate::symbol::{Symbol, SymbolName};
 
 use super::Debugger;
 
@@ -137,7 +134,7 @@ impl Debugger {
             return false;
         }
 
-        let function = self.labels.get(&location).map(ToString::to_string);
+        let function = self.label(location).map(ToString::to_string);
         self.stack.push(Frame { function, entry: location, return_address, call_site: site });
         true
     }
@@ -167,27 +164,4 @@ impl Debugger {
             self.stack.frames.truncate(index);
         }
     }
-}
-
-/// The labels of the lines that put words in memory, by address.
-pub(super) fn labels(program: &Program) -> FxHashMap<MemoryAddress, SymbolName> {
-    let debug_info = program.debug_info();
-    let lines: FxHashMap<_, _> = debug_info
-        .source_map()
-        .iter()
-        .filter(|entry| entry.kind() != SourceMapKind::Generated)
-        .map(|entry| (entry.address(), entry.line_span()))
-        .collect();
-
-    debug_info
-        .symbols()
-        .iter()
-        .filter_map(|info| {
-            let Symbol::NonLocal(name) = info.symbol() else { return None };
-            let address = MemoryAddress::try_from(info.value()).ok()?;
-            let (line, definition) = (lines.get(&address)?, info.definition()?);
-
-            (line.start..line.end).contains(&definition.start).then_some((address, name))
-        })
-        .collect()
 }
