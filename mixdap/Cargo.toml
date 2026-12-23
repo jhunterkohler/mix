@@ -11,7 +11,7 @@ categories = ["development-tools::debugging", "emulators"]
 homepage = "https://github.com/jhunterkohler/mix"
 
 [dependencies]
-annotate-snippets = "0.11.5"
+annotate-snippets = "0.12.18"
 mixasm = { version = ">=0.1,<1", path = "../mixasm" }
 mixlib = { version = ">=0.6,<1", path = "../mixlib" }
 serde_json = "1.0.157"

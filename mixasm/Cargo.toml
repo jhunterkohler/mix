@@ -11,7 +11,7 @@ categories = ["command-line-utilities", "development-tools"]
 homepage = "https://github.com/jhunterkohler/mix"
 
 [dependencies]
-annotate-snippets = "0.11.5"
+annotate-snippets = "0.12.18"
 anyhow = "1.0.98"
 clap = { version = "4.5.24", features = ["derive"] }
 human-panic = "2.0.3"
