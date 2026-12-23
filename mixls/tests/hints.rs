@@ -182,3 +182,12 @@ async fn programs_that_do_not_assemble_have_no_hints() {
 
     assert_eq!(hints(&mut client).await.len(), 0);
 }
+
+#[tokio::test]
+async fn the_end_line_shows_no_generated_word() {
+    let mut client = client(Value::Null).await;
+    client.open(URI, 2, " LDA =5=\n END 0\n").await;
+    let hover = text(&client.hover(URI, 1, 2).await);
+
+    assert!(!hover.contains("+ 00 00 00 00 05"), "{hover}");
+}

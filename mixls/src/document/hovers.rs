@@ -350,7 +350,7 @@ impl<'a> Factory<'a> {
 /// An operation's execution time as shown to users.
 pub(super) fn time_of(op: asm::Op) -> String {
     match op {
-        asm::Op::MOVE => "(1 + 2F)u".into(),
+        asm::Op::MOVE => format!("({} + 2F)u", op.execution_time()),
         _ => format!("{}u", op.execution_time()),
     }
 }

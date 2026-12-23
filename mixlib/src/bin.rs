@@ -16,7 +16,8 @@ use thiserror::Error;
 
 // `Encode` and `Decode` define a simple, length-prefixed little-endian binary encoding for the
 // types used in mixlib's on-disk formats. Multi-byte integers are written least-significant byte
-// first; variable- length collections are written as a `usize` length followed by their elements.
+// first; variable-length collections are written as a `u64` length followed by their elements.
+// `usize` and `isize` are written as 64 bits whatever the host, so files move between hosts.
 
 /// An upper bound for the size of any decoded collection. This could prevent allocation panics in
 /// the case of parsing bad inputs.
@@ -114,7 +115,7 @@ impl<T: Decode, const N: usize> Decode for [T; N] {
     }
 }
 
-/// Encodes as a `usize` length followed by each element in order.
+/// Encodes as a `u64` length followed by each element in order.
 impl<T: Encode> Encode for [T] {
     fn encode<W: io::Write>(&self, mut w: W) -> io::Result<()> {
         self.len().encode(&mut w)?;
@@ -144,7 +145,35 @@ macro_rules! impl_int_encoding {
     };
 }
 
-impl_int_encoding!(u8, u16, u32, u64, u128, usize, i8, i16, i32, i64, i128, isize);
+impl_int_encoding!(u8, u16, u32, u64, u128, i8, i16, i32, i64, i128);
+
+/// Encodes as a `u64`, so the encoding does not depend on the host's pointer width.
+impl Encode for usize {
+    fn encode<W: io::Write>(&self, w: W) -> io::Result<()> {
+        (*self as u64).encode(w)
+    }
+}
+
+/// Decodes a `u64`, erroring if it does not fit this host's `usize`.
+impl Decode for usize {
+    fn decode<R: io::Read>(r: R) -> io::Result<Self> {
+        Self::try_from(u64::decode(r)?).map_err(|_| EncodingError(()).into())
+    }
+}
+
+/// Encodes as an `i64`, so the encoding does not depend on the host's pointer width.
+impl Encode for isize {
+    fn encode<W: io::Write>(&self, w: W) -> io::Result<()> {
+        (*self as i64).encode(w)
+    }
+}
+
+/// Decodes an `i64`, erroring if it does not fit this host's `isize`.
+impl Decode for isize {
+    fn decode<R: io::Read>(r: R) -> io::Result<Self> {
+        Self::try_from(i64::decode(r)?).map_err(|_| EncodingError(()).into())
+    }
+}
 
 /// Encodes as a single byte, `0` or `1`.
 impl Encode for bool {
@@ -181,7 +210,7 @@ impl<T: Decode> Decode for Option<T> {
     }
 }
 
-/// Encodes like `[T]`: a `usize` length followed by each element in order.
+/// Encodes like `[T]`: a `u64` length followed by each element in order.
 impl<T: Encode> Encode for Vec<T> {
     fn encode<W: io::Write>(&self, w: W) -> io::Result<()> {
         self.as_slice().encode(w)
@@ -209,7 +238,7 @@ impl<T: Decode> Decode for Vec<T> {
     }
 }
 
-/// Encodes as a `usize` length followed by each key/value pair, in iteration order.
+/// Encodes as a `u64` length followed by each key/value pair, in iteration order.
 impl<K: Encode, V: Encode, S> Encode for HashMap<K, V, S> {
     fn encode<W: io::Write>(&self, mut w: W) -> io::Result<()> {
         self.len().encode(&mut w)?;
@@ -254,7 +283,7 @@ where
     }
 }
 
-/// Encodes as its UTF-8 bytes: a `usize` length followed by the bytes themselves.
+/// Encodes as its UTF-8 bytes: a `u64` length followed by the bytes themselves.
 impl Encode for str {
     fn encode<W: io::Write>(&self, w: W) -> io::Result<()> {
         self.as_bytes().encode(w)
@@ -279,7 +308,7 @@ impl Decode for String {
     }
 }
 
-/// Encodes as a `usize` length followed by platform-native code units: UTF-16 (`u16`) elements on
+/// Encodes as a `u64` length followed by platform-native code units: UTF-16 (`u16`) elements on
 /// Windows, raw (`u8`) bytes on Unix and WASI.
 ///
 /// The encoding is platform-dependent, so data encoded on one platform is not guaranteed to decode
@@ -383,6 +412,21 @@ impl_tuple_encoding! { T0:0, T1:1, T2:2, T3:3, T4:4, T5:5 }
 #[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn usize_is_written_as_eight_bytes() {
+        let mut buf = Vec::new();
+        5usize.encode(&mut buf).unwrap();
+
+        assert_eq!(buf, [5, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(usize::decode(buf.as_slice()).unwrap(), 5);
+
+        let mut buf = Vec::new();
+        (-5isize).encode(&mut buf).unwrap();
+
+        assert_eq!(buf, (-5i64).to_le_bytes());
+        assert_eq!(isize::decode(buf.as_slice()).unwrap(), -5);
+    }
 
     #[test]
     fn encoding_error_display() {

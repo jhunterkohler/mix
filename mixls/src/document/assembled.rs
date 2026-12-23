@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use mixlib::asm::{Instruction, InstructionIndex, Program};
+use mixlib::asm::{Instruction, InstructionIndex, Program, SourceMapKind};
 use mixlib::mem::MemoryAddress;
 use mixlib::num::{Sign, Word};
 use mixlib::source::Span;
@@ -26,6 +26,10 @@ impl AssembledLines {
         let mut lines = HashMap::new();
 
         for entry in program.debug_info().source_map() {
+            if entry.kind() == SourceMapKind::Generated {
+                continue;
+            }
+
             let address = entry.address();
             let word = program.sections().iter().find_map(|section| {
                 let offset = address.to_usize().checked_sub(section.address().to_usize())?;

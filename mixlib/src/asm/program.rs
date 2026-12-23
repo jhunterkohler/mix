@@ -638,9 +638,40 @@ mod tests {
         let mut entry = buf.clone();
         entry[source_map..source_map + 2].copy_from_slice(&outside);
 
-        for bytes in [entry_point, entry] {
+        // The section's address follows the entry point and the section count.
+        let mut section = buf.clone();
+        assert_eq!(section[15..17], inside);
+        section[15..17].copy_from_slice(&outside);
+
+        for bytes in [entry_point, section, entry] {
             assert_eq!(decode_error(&bytes).0, io::ErrorKind::InvalidData);
         }
+    }
+
+    #[test]
+    fn a_tampered_source_map_does_not_panic_the_debugger() {
+        use crate::debug::{Debugger, Location, Resume};
+        use crate::emu::Emulator;
+
+        let source = " LDA =5=\n CON 1\n END 0\n";
+        let mut program = program_of(source);
+
+        for entry in &mut program.debug_info.source_map {
+            entry.line_no = usize::MAX;
+            entry.line_span = Span { start: source.len() + 10, end: source.len() + 20 };
+        }
+
+        let addresses: Vec<_> =
+            program.debug_info.source_map.iter().map(SourceMapEntry::address).collect();
+        let mut debugger = Debugger::new(Emulator::default(), program, Some(source.to_owned()));
+
+        assert!(debugger.resolve(&Location::Line(1)).is_err());
+
+        for address in addresses {
+            assert_eq!(debugger.line_of(address), None);
+        }
+
+        debugger.resume(Resume::Step(1), 10, &mut |_| {});
     }
 
     #[test]

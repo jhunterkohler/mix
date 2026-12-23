@@ -145,6 +145,8 @@ impl Debugger {
             .source_map()
             .iter()
             .filter(|entry| entry.kind() == SourceMapKind::Instruction)
+            // A damaged program can number a line past what a line number can count.
+            .filter(|entry| entry.line_no().checked_add(1).is_some())
             .filter(|entry| first.is_some_and(|first| entry.line_no() >= first))
             .min_by_key(|entry| (entry.line_no(), entry.address()))
             .map(|entry| Resolved {
