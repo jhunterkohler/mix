@@ -91,8 +91,12 @@ fn symbols(debugger: &Debugger) -> Vec<(String, Word)> {
 impl<W: Write> Session<W> {
     /// Gives out a reference to a container, until the next stop.
     fn reference(&mut self, container: Container) -> usize {
-        self.references.push(container);
-        self.references.len()
+        let index =
+            self.references.iter().position(|known| *known == container).unwrap_or_else(|| {
+                self.references.push(container);
+                self.references.len() - 1
+            });
+        index + 1
     }
 
     /// The container a reference refers to, if it was given out since the last stop.
@@ -409,7 +413,7 @@ impl<W: Write> Session<W> {
         let mut names: Vec<(String, &str)> =
             symbols(debugger).into_iter().map(|(name, _)| (name, "variable")).collect();
         names.extend(NAMES.iter().map(|name| ((*name).to_owned(), "keyword")));
-        names.retain(|(name, _)| name.starts_with(word));
+        names.retain(|(name, _)| name.to_ascii_uppercase().starts_with(&word.to_ascii_uppercase()));
         names.sort();
         names.dedup();
 

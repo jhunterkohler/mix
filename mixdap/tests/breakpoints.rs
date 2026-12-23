@@ -402,3 +402,44 @@ fn client_counting_lines_from_zero() {
     let targets = client.ok("gotoTargets", json!({ "source": { "path": primes }, "line": 11 }));
     assert_eq!(targets["targets"][0]["line"], 11, "{targets}");
 }
+
+#[test]
+fn a_bad_hit_condition_names_the_hit_condition() {
+    let primes = example("primes.mixal");
+    let mut client = Client::at_entry(&primes);
+    let set = set_lines(&mut client, &primes, &json!([{ "line": 12, "hitCondition": "often" }]));
+    assert_eq!(set[0]["verified"], false, "{set:?}");
+    let message = set[0]["message"].as_str().unwrap();
+    assert!(message.starts_with("hit condition:"), "{message}");
+}
+
+#[test]
+fn a_read_data_breakpoint_stops_on_a_load() {
+    let dir = TempDir::new().unwrap();
+    let text = STORES.replace("          HLT", "          LDA  X\n          HLT");
+    let path = program(dir.path(), "loads.mixal", &text);
+    let mut client = Client::at_entry(&path);
+    let info = client.ok("dataBreakpointInfo", json!({ "name": "X" }));
+    let data_id = info["dataId"].as_str().expect("X can be watched").to_owned();
+    let body = client.ok(
+        "setDataBreakpoints",
+        json!({ "breakpoints": [{ "dataId": data_id, "accessType": "read" }] }),
+    );
+    assert_eq!(body["breakpoints"][0]["verified"], true, "{body}");
+
+    client.ok("continue", json!({ "threadId": 1 }));
+    assert_eq!(client.stopped()["reason"], "data breakpoint");
+    assert_eq!(client.line(), 7);
+}
+
+#[test]
+fn crlf_source_breakpoints_verify() {
+    let dir = TempDir::new().unwrap();
+    let path = program(dir.path(), "crlf.mixal", &STORES.replace('\n', "\r\n"));
+    let mut client = Client::at_entry(&path);
+    let set = set_lines(&mut client, &path, &json!([{ "line": 3 }]));
+    assert_eq!((&set[0]["verified"], &set[0]["line"]), (&json!(true), &json!(3)), "{set:?}");
+    client.ok("continue", json!({ "threadId": 1 }));
+    assert_eq!(client.stopped()["reason"], "breakpoint");
+    assert_eq!(client.line(), 3);
+}

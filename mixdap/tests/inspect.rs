@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{Client, STORES, SUBROUTINE, program};
+use common::{Client, STORES, SUBROUTINE, example, program};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -320,4 +320,30 @@ fn disassemble_with_negative_offset() {
     );
     assert_eq!(body["instructions"][0]["address"], "0x0bb9");
     client.error("disassemble", json!({ "memoryReference": "here", "instructionCount": 1 }));
+}
+
+#[test]
+fn the_same_container_keeps_its_reference() {
+    let dir = TempDir::new().unwrap();
+    let mut client = stored(&dir);
+
+    let scopes = client.ok("scopes", json!({ "frameId": 0 }));
+    let again = client.ok("scopes", json!({ "frameId": 0 }));
+    assert_eq!(scopes, again);
+
+    let memory = client.scope("Memory");
+    let first = client.variables(memory);
+    let second = client.variables(memory);
+    let references = |pages: &[Value]| -> Vec<Value> {
+        pages.iter().map(|page| page["variablesReference"].clone()).collect()
+    };
+    assert_eq!(references(&first), references(&second));
+}
+
+#[test]
+fn completions_ignore_case() {
+    let mut client = Client::at_entry(&example("primes.mixal"));
+    let body = client.ok("completions", json!({ "text": "pri", "column": 4 }));
+    let targets = body["targets"].as_array().unwrap();
+    assert!(names_of(targets).contains(&"PRIME"), "{targets:?}");
 }

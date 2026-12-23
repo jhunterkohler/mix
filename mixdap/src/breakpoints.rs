@@ -122,7 +122,7 @@ fn options(breakpoint: &Value) -> Result<Options, String> {
     let hit = text("hitCondition")
         .map(str::parse::<HitCondition>)
         .transpose()
-        .map_err(|error| format!("{error}; give a count as `5`, `>= 5` or `% 5`"))?;
+        .map_err(|error| format!("hit condition: {error}; give a count as `5`, `>= 5` or `% 5`"))?;
     let log = text("logMessage")
         .map(str::parse::<LogTemplate>)
         .transpose()
