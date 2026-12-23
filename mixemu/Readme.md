@@ -49,7 +49,9 @@ With `debug`, stdin carries commands, so the terminal reads the lines typed at i
 ### Debugger commands
 
 An empty line repeats the last `step`, `next` or `continue`. Ctrl-C pauses a running program, and
-clears the line at the prompt.
+clears the line at the prompt. At any other time, such as when the commands come from a script or a
+pipe, it ends the session with exit code 130, without the `--stats`, `--profile` and `--dump` output
+(the devices' output is still flushed).
 
 | Command (short form) | Does |
 |---|---|

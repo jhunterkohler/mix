@@ -3,7 +3,7 @@
 This project is a collection of utilities for working with Donald Knuth's MIX
 computer architecture and MIXAL (the MIX assembly language).
 
-### Tools
+## Tools
 
 | Crate | Is |
 |---|---|
@@ -22,7 +22,7 @@ mixemu debug examples/primes.mixal    # debug it; type `help` for the commands
 The [VS Code extension](./editors/vscode) runs `mixls` and `mixdap`, so MIXAL can be debugged from
 the editor.
 
-### Test coverage
+## Test coverage
 
 ```sh
 make deps              # once: cargo-llvm-cov, nightly Rust, npm packages
@@ -37,6 +37,6 @@ language server run by the VS Code tests, and needs what those tests need (see
 required. `coverage` and `coverage-rust` remove this project's binaries from `target/` when they end, so
 run `cargo build` again before using one.
 
-### License
+## License
 
 This project is licensed under the MIT license [LICENSE](./LICENSE).
