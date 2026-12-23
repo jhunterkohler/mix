@@ -161,6 +161,29 @@ impl Interactive {
         }
     }
 
+    /// Sends SIGINT until a line of stdout contains `text`: again every half second, in case one
+    /// is lost, but not after the line.
+    #[cfg(unix)]
+    #[track_caller]
+    fn interrupt_until(&mut self, text: &str) {
+        let deadline = Instant::now() + TIMEOUT;
+
+        while !self.stdout.iter().any(|line| line.contains(text)) {
+            assert!(Instant::now() < deadline, "no line with {text:?} in {:#?}", self.stdout);
+            ctrl_c(self.child.id());
+            let resend = Instant::now() + Duration::from_millis(500);
+            while let Ok(line) =
+                self.lines.recv_timeout(resend.saturating_duration_since(Instant::now()))
+            {
+                let found = line.contains(text);
+                self.stdout.push(line);
+                if found {
+                    break;
+                }
+            }
+        }
+    }
+
     /// Waits for `mixemu` to exit, doing `meanwhile` every so often until it does. Returns its
     /// stdout, its stderr and how it exited.
     fn finish(mut self, meanwhile: impl FnMut(u32)) -> (String, String, ExitStatus) {
@@ -788,23 +811,14 @@ fn the_instruction_limit_stops_each_command() {
     assert.success();
 }
 
+/// Sends SIGINT to the process `pid`.
 #[cfg(unix)]
-/// Sends SIGINT to `mixemu`, and again every half second in case one is lost.
-fn ctrl_c() -> impl FnMut(u32) {
-    let mut waited = 0;
-
-    move |pid| {
-        if waited % 10 == 0 {
-            let kill = std::process::Command::new("kill")
-                .args(["-INT", &pid.to_string()])
-                .status()
-                .unwrap();
-            assert!(kill.success());
-        }
-        waited += 1;
-    }
+fn ctrl_c(pid: u32) {
+    let kill = std::process::Command::new("kill").args(["-INT", &pid.to_string()]).status();
+    assert!(kill.unwrap().success());
 }
 
+#[cfg(unix)]
 #[test]
 fn ctrl_c_interrupts_the_program() {
     let ws = Workspace::new();
@@ -814,7 +828,9 @@ fn ctrl_c_interrupts_the_program() {
     // Printed once the program runs, after the handler is set.
     mixemu.wait_for("HELLO");
 
-    let (stdout, stderr, status) = mixemu.finish(ctrl_c());
+    // Once the program has paused, another Ctrl-C would end the session.
+    mixemu.interrupt_until("Interrupted.");
+    let (stdout, stderr, status) = mixemu.finish(|_| {});
 
     let hello = format!("HELLO{}", " ".repeat(115));
     assert_eq!(
@@ -825,6 +841,7 @@ fn ctrl_c_interrupts_the_program() {
     assert!(status.success(), "{status:?}");
 }
 
+#[cfg(unix)]
 #[test]
 fn ctrl_c_at_the_prompt_ends_the_session() {
     let ws = Workspace::new();
@@ -834,7 +851,14 @@ fn ctrl_c_at_the_prompt_ends_the_session() {
     // Printed after the handler is set.
     mixemu.wait_for("$ 1 = 1");
 
-    let (stdout, stderr, status) = mixemu.wait(ctrl_c());
+    // Sent again every half second, in case one is lost.
+    let mut waited = 0;
+    let (stdout, stderr, status) = mixemu.wait(|pid| {
+        if waited % 10 == 0 {
+            ctrl_c(pid);
+        }
+        waited += 1;
+    });
 
     assert_eq!(stdout, lines(&["$ 1 = 1"]), "stderr: {stderr}");
     assert_eq!(status.code(), Some(130), "stderr: {stderr}");
