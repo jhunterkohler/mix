@@ -22,7 +22,7 @@ use rustyline::error::ReadlineError;
 
 use crate::cli::{self, DebugOptions};
 use crate::command::{self, Command, HELP, Info, Target};
-use crate::run::Exit;
+use crate::run::{Exit, Fetched, Recorder};
 use crate::show::{self, Kind};
 
 /// How many instructions are run between checks for Ctrl-C.
@@ -51,6 +51,7 @@ pub fn main(
         eprintln!("warning: Ctrl-C cannot pause the program: {error}");
     }
 
+    let batch = options.batch;
     let mut reader = match Reader::new(options) {
         Ok(reader) => reader,
         Err(error) => {
@@ -58,9 +59,11 @@ pub fn main(
             return Exit::Load.into();
         }
     };
+    let options = &options.options;
     let terminal_file =
-        options.common.devices.devices.iter().any(|(unit, _)| *unit == DeviceUnit::Terminal);
+        options.devices.devices.iter().any(|(unit, _)| *unit == DeviceUnit::Terminal);
     let mut session = Session {
+        recorder: Recorder::new(&program, options.trace, options.profile),
         debugger: Debugger::new(emulator, program, source),
         input: (!terminal_file).then_some(input),
         kinds: BTreeMap::new(),
@@ -68,7 +71,7 @@ pub fn main(
         last_display: 0,
         repeat: None,
         list_next: None,
-        max_instructions: options.common.max_instructions,
+        max_instructions: options.max_instructions,
         interrupted,
     };
 
@@ -90,7 +93,19 @@ pub fn main(
     }
     session.flush();
 
-    if options.batch && failed { ExitCode::from(1) } else { ExitCode::SUCCESS }
+    let debugger = &session.debugger;
+    let dump = options.dump.then(|| debugger.emulator().machine());
+    let mut err = io::stderr().lock();
+    // Errors writing to stderr cannot be reported anywhere.
+    let _ = session.recorder.finish(
+        &mut err,
+        debugger.program(),
+        debugger.source(),
+        options.stats,
+        dump,
+    );
+
+    if batch && failed { ExitCode::from(1) } else { ExitCode::SUCCESS }
 }
 
 /// What a line read gave.
@@ -213,6 +228,8 @@ struct Session {
     list_next: Option<usize>,
     max_instructions: Option<u64>,
     interrupted: Arc<AtomicBool>,
+    /// What `--trace`, `--profile` and `--stats` ask for, over the whole session.
+    recorder: Recorder,
 }
 
 impl Session {
@@ -225,6 +242,7 @@ impl Session {
             }
             Command::Run => {
                 self.flush();
+                self.rebase_ignores();
                 // Lines typed for the last run are not for this one, which may also be given
                 // input after the last run's ended.
                 if self.input.is_some() {
@@ -338,22 +356,34 @@ impl Session {
 
     /// Runs the program in slices, checking for Ctrl-C between them, and asks for the terminal
     /// input it waits for.
+    ///
+    /// To trace or profile, the slices are of one instruction.
     fn run(&mut self, mode: Resume, reader: &mut Reader) -> End {
         self.interrupted.store(false, Ordering::SeqCst);
         let start = self.debugger.instructions();
         let mut log = |line: &str| println!("{line}");
         let mut mode = Some(mode);
+        let per_instruction = self.recorder.per_instruction();
+        let size = if per_instruction { 1 } else { SLICE };
 
         loop {
             let executed = self.debugger.instructions() - start;
             let slice = match self.max_instructions {
-                Some(max) => SLICE.min(max.saturating_sub(executed)),
-                None => SLICE,
+                Some(max) => size.min(max.saturating_sub(executed)),
+                None => size,
             };
+            let before = per_instruction.then(|| Fetched::of(self.debugger.emulator()));
+            let (count, clock) = (self.debugger.instructions(), self.debugger.emulator().clock());
             let stop = match mode.take() {
                 Some(mode) => self.debugger.resume(mode, slice, &mut log),
                 None => self.debugger.proceed(slice, &mut log),
             };
+
+            let emulator = self.debugger.emulator();
+            match (before, self.debugger.instructions() - count) {
+                (Some(before), 1) => self.recorder.executed(before, emulator, &mut io::stderr()),
+                (_, ran) => self.recorder.add(ran, emulator.clock().saturating_sub(clock)),
+            }
 
             match stop {
                 Stop::LimitReached => {
@@ -574,6 +604,27 @@ impl Session {
             self.debugger.update(id, options);
         }
         Ok(())
+    }
+
+    /// Carries the ignore counts that are not used up over a restart, which sets hit counts
+    /// back to 0. Only `ignore` gives breakpoints hit conditions.
+    fn rebase_ignores(&mut self) {
+        let ignoring: Vec<(BreakpointId, u64, u64)> = self
+            .debugger
+            .breakpoints()
+            .filter_map(|breakpoint| match breakpoint.options.hit {
+                Some(HitCondition::AtLeast(first)) => Some((breakpoint.id, first, breakpoint.hits)),
+                _ => None,
+            })
+            .collect();
+
+        for (id, first, hits) in ignoring {
+            let left = first.saturating_sub(1).saturating_sub(hits);
+            if let Ok(mut options) = self.options(id) {
+                options.hit = (left > 0).then(|| HitCondition::AtLeast(left + 1));
+                self.debugger.update(id, options);
+            }
+        }
     }
 
     fn ignore(&mut self, id: BreakpointId, count: u64) -> Result<(), String> {

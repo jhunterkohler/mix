@@ -11,7 +11,7 @@ use mixlib::asm::Program;
 use mixlib::dev::InputQueue;
 use mixlib::emu::Emulator;
 
-use crate::cli::{Cli, Command, Common, DebugOptions, Options, StdioPolicy};
+use crate::cli::{Cli, Command, DebugOptions, Options, StdioPolicy};
 use crate::run::Exit;
 
 mod cli;
@@ -32,22 +32,22 @@ fn renderer(colors: ColorChoice) -> Renderer {
 /// Loads the program and makes an emulator with the devices asked for, which the program is not
 /// yet loaded into.
 fn load(
-    common: &Common,
+    options: &Options,
     stdio: StdioPolicy,
 ) -> Result<(Emulator, Program, Option<String>), ExitCode> {
-    if let Err(message) = common.devices.check() {
+    if let Err(message) = options.devices.check() {
         Cli::command().error(ErrorKind::ArgumentConflict, message).exit();
     }
 
     let (program, source) =
-        load::program(&common.program, &renderer(common.colors)).map_err(|error| {
+        load::program(&options.program, &renderer(options.colors)).map_err(|error| {
             eprintln!("error: {error:#}");
             ExitCode::from(Exit::Load)
         })?;
 
-    let mut emulator = Emulator::with_timing(common.devices.timing());
+    let mut emulator = Emulator::with_timing(options.devices.timing());
 
-    common.devices.attach(&mut emulator, stdio).map_err(|error| {
+    options.devices.attach(&mut emulator, stdio).map_err(|error| {
         eprintln!("error: {error:#}");
         ExitCode::from(Exit::Load)
     })?;
@@ -56,7 +56,7 @@ fn load(
 }
 
 fn run(options: &Options) -> ExitCode {
-    match load(&options.common, StdioPolicy::Run) {
+    match load(options, StdioPolicy::Run) {
         Ok((mut emulator, program, source)) => {
             emulator.load(&program);
             run::run(&mut emulator, &program, source.as_deref(), options)
@@ -68,7 +68,7 @@ fn run(options: &Options) -> ExitCode {
 fn debug(options: &DebugOptions) -> ExitCode {
     let input = InputQueue::default();
 
-    match load(&options.common, StdioPolicy::Debug(input.clone())) {
+    match load(&options.options, StdioPolicy::Debug(input.clone())) {
         Ok((emulator, program, source)) => repl::main(emulator, program, source, input, options),
         Err(exit) => exit,
     }

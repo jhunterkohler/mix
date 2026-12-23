@@ -674,3 +674,103 @@ fn ctrl_c_interrupts_the_program() {
     );
     assert!(output.status.success());
 }
+
+#[test]
+fn ignore_counts_are_used_up_and_survive_a_restart() {
+    let ws = Workspace::new();
+    let script = "b 6\nr\nignore 1 1\nc\np rI1\nr\np rI1\nignore 1 1\nr\np rI1\nc\np rI1\n";
+    let assert = ws.batch(LOOP, script);
+
+    let stop = "Breakpoint 1, line 6 (3002): ST1  X";
+    let ignore = "Will ignore the next hit of breakpoint 1.";
+    assert_output(
+        &assert,
+        &[
+            "Breakpoint 1 at 3002: line 6",
+            stop,
+            ignore,
+            // Hit 2 is ignored.
+            stop,
+            "$ rI1 = 3",
+            // The ignore count was used up, so the first hit stops.
+            stop,
+            "$ rI1 = 1",
+            ignore,
+            // The ignore count was not used, so it still holds.
+            stop,
+            "$ rI1 = 2",
+            stop,
+            "$ rI1 = 3",
+        ],
+    );
+    assert.success().stderr("");
+}
+
+/// Debugs LOOP with `--batch` and other options, reading `script` from stdin.
+fn batch_with(ws: &Workspace, options: &[&str], script: &str) -> Assert {
+    ws.write("program.mixal", LOOP);
+    ws.command().arg("--batch").args(options).arg("program.mixal").write_stdin(script).assert()
+}
+
+#[test]
+fn trace_shows_each_instruction() {
+    let ws = Workspace::new();
+    let assert = batch_with(&ws, &["--trace"], "b 7\nr\ns\n");
+
+    assert_output(
+        &assert,
+        &[
+            "Breakpoint 1 at 3003: line 7",
+            "Breakpoint 1, line 7 (3003): CMP1 =3=",
+            "line 8 (3004): JL   1B",
+        ],
+    );
+    assert.success().stderr(lines(&[
+        "3000  line 4  ENT1 0",
+        "3001  line 5  INC1 1   rI1=1",
+        "3002  line 6  ST1 100",
+        "3003  line 7  CMP1 3006   ci=less",
+    ]));
+}
+
+#[test]
+fn stats_cover_the_whole_session() {
+    let ws = Workspace::new();
+    let assert = batch_with(&ws, &["--stats"], "s 3\nr\n");
+
+    assert_output(&assert, &["line 7 (3003): CMP1 =3=", "Halted after 14 instructions, 29u."]);
+    assert.success().stderr(lines(&["instructions: 17", "time: 33u"]));
+}
+
+#[test]
+fn profile_and_dump_at_the_end() {
+    let ws = Workspace::new();
+    let assert = batch_with(&ws, &["--profile", "--dump", "--stats"], "c\nr\nq\n");
+
+    assert_output(
+        &assert,
+        &["Halted after 14 instructions, 29u.", "Halted after 14 instructions, 29u."],
+    );
+    assert.success().stderr(lines(&[
+        "line  count  time  source",
+        "   4      2     2  START    ENT1 0",
+        "   5      6     6  1H       INC1 1",
+        "   6      6    12           ST1  X",
+        "   7      6    12           CMP1 =3=",
+        "   8      6     6           JL   1B",
+        "   9      2    20           HLT",
+        "instructions: 28",
+        "time: 58u",
+        "rA  = + 00 00 00 00 00",
+        "rX  = + 00 00 00 00 00",
+        "rI1 = + 00 00 00 00 03",
+        "rI2 = + 00 00 00 00 00",
+        "rI3 = + 00 00 00 00 00",
+        "rI4 = + 00 00 00 00 00",
+        "rI5 = + 00 00 00 00 00",
+        "rI6 = + 00 00 00 00 00",
+        "rJ  = + 00 00 00 46 61",
+        "ov  = off",
+        "ci  = equal",
+    ]));
+}

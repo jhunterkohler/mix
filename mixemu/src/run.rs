@@ -202,6 +202,112 @@ impl State {
     }
 }
 
+/// The instruction about to be executed, as [`Recorder::executed`] needs it.
+#[derive(Clone, Copy)]
+pub struct Fetched {
+    state: State,
+    start: u64,
+    location: Short,
+    /// An instruction can change itself, so it is shown as it was.
+    word: Option<(MemoryAddress, Word)>,
+}
+
+impl Fetched {
+    pub fn of(emulator: &Emulator) -> Self {
+        let machine = emulator.machine();
+        let location = machine.location();
+
+        Self {
+            state: State::of(machine),
+            start: emulator.clock(),
+            location,
+            word: MemoryAddress::try_from(location)
+                .ok()
+                .map(|address| (address, machine.memory()[address])),
+        }
+    }
+}
+
+/// Follows the instructions executed: traces and profiles them if asked to, and counts them and
+/// the time they take, for `--trace`, `--profile` and `--stats`.
+pub struct Recorder {
+    trace: bool,
+    profile: Option<Profile>,
+    lines: Lines,
+    /// How many instructions were executed.
+    pub count: u64,
+    /// The time they took.
+    pub time: u64,
+}
+
+impl Recorder {
+    pub fn new(program: &Program, trace: bool, profile: bool) -> Self {
+        Self {
+            trace,
+            profile: profile.then(Profile::new),
+            lines: Lines::new(program),
+            count: 0,
+            time: 0,
+        }
+    }
+
+    /// Whether each instruction is to be given to [`executed`](Self::executed).
+    pub fn per_instruction(&self) -> bool {
+        self.trace || self.profile.is_some()
+    }
+
+    /// Records the instruction `before` was taken of, which `emulator` has just executed, and
+    /// traces it to `err` if asked to.
+    pub fn executed(&mut self, before: Fetched, emulator: &Emulator, err: &mut impl Write) {
+        let (address, word) = before.word.expect("an instruction that executes is in memory");
+        let time = emulator.clock().saturating_sub(before.start);
+        self.add(1, time);
+
+        if let Some(profile) = &mut self.profile {
+            profile.record(address, time);
+        }
+        if self.trace {
+            let instruction = format_word(word, Format::Instruction);
+            let line =
+                self.lines.of(before.location).map_or_default(|line| format!("line {line}  "));
+            let changes = before.state.changes(State::of(emulator.machine()));
+            let changes = if changes.is_empty() { changes } else { format!("   {changes}") };
+
+            // Errors writing to stderr cannot be reported anywhere.
+            let _ = writeln!(err, "{}  {line}{instruction}{changes}", before.location);
+        }
+    }
+
+    /// Counts instructions that were not given to [`executed`](Self::executed).
+    pub fn add(&mut self, count: u64, time: u64) {
+        self.count = self.count.saturating_add(count);
+        self.time = self.time.saturating_add(time);
+    }
+
+    /// Writes the profile if asked for, then the counts if `stats`, then the registers of
+    /// `dump` if given.
+    pub fn finish(
+        &self,
+        err: &mut impl Write,
+        program: &Program,
+        source: Option<&str>,
+        stats: bool,
+        dump: Option<&Machine>,
+    ) -> io::Result<()> {
+        if let Some(profile) = &self.profile {
+            profile.write(err, program, source)?;
+        }
+        if stats {
+            writeln!(err, "instructions: {}", self.count)?;
+            writeln!(err, "time: {}u", self.time)?;
+        }
+        if let Some(machine) = dump {
+            State::of(machine).write(err)?;
+        }
+        err.flush()
+    }
+}
+
 /// Runs the loaded program to the end, then flushes the devices and shows what `options` ask
 /// for on stderr.
 pub fn run(
@@ -212,30 +318,19 @@ pub fn run(
 ) -> ExitCode {
     let lines = Lines::new(program);
     let mut err = BufWriter::new(io::stderr().lock());
-    let mut profile = Profile::new();
-    let mut count = 0;
+    let mut recorder = Recorder::new(program, options.trace, options.profile);
+    let max_instructions = options.max_instructions;
 
-    let end = if options.trace || options.profile || options.stats {
-        step(emulator, options, &lines, &mut err, &mut profile, &mut count)
+    let end = if recorder.per_instruction() || options.stats {
+        step(emulator, max_instructions, &mut recorder, &mut err)
     } else {
-        run_fast(emulator, options.common.max_instructions)
+        run_fast(emulator, max_instructions)
     };
     let flushed = emulator.flush();
 
+    let dump = options.dump.then(|| emulator.machine());
     // Errors writing to stderr cannot be reported anywhere.
-    let _ = (|| -> io::Result<()> {
-        if options.profile {
-            profile.write(&mut err, program, source)?;
-        }
-        if options.stats {
-            writeln!(err, "instructions: {count}")?;
-            writeln!(err, "time: {}u", emulator.clock())?;
-        }
-        if options.dump {
-            State::of(emulator.machine()).write(&mut err)?;
-        }
-        err.flush()
-    })();
+    let _ = recorder.finish(&mut err, program, source, options.stats, dump);
     drop(err);
 
     let location = lines.describe(emulator.machine().location());
@@ -285,52 +380,27 @@ fn run_fast(emulator: &mut Emulator, max_instructions: Option<u64>) -> End {
     }
 }
 
-/// Runs one instruction at a time, tracing and profiling as `options` ask, and counting the
-/// instructions executed.
+/// Runs one instruction at a time, giving each to `recorder`.
 fn step(
     emulator: &mut Emulator,
-    options: &Options,
-    lines: &Lines,
+    max_instructions: Option<u64>,
+    recorder: &mut Recorder,
     err: &mut impl Write,
-    profile: &mut Profile,
-    count: &mut u64,
 ) -> End {
     loop {
-        if let Some(max) = options.common.max_instructions
-            && *count >= max
+        if let Some(max) = max_instructions
+            && recorder.count >= max
         {
             return End::Limit(max);
         }
 
-        let machine = emulator.machine();
-        let before = State::of(machine);
-        let start = emulator.clock();
-        let location = machine.location();
-        // An instruction can change itself, so it is shown as it was.
-        let fetched = MemoryAddress::try_from(location)
-            .ok()
-            .map(|address| (address, machine.memory()[address]));
-
+        let before = Fetched::of(emulator);
         let outcome = match emulator.step() {
             Ok(Outcome::Blocked { unit }) => return End::Blocked(unit),
             Ok(outcome) => outcome,
             Err(fault) => return End::Fault(fault),
         };
-        let (address, word) = fetched.expect("an instruction that executes is in memory");
-        *count += 1;
-
-        if options.profile {
-            profile.record(address, emulator.clock().saturating_sub(start));
-        }
-        if options.trace {
-            let instruction = format_word(word, Format::Instruction);
-            let line = lines.of(location).map_or_default(|line| format!("line {line}  "));
-            let changes = before.changes(State::of(emulator.machine()));
-            let changes = if changes.is_empty() { changes } else { format!("   {changes}") };
-
-            // Errors writing to stderr cannot be reported anywhere.
-            let _ = writeln!(err, "{location}  {line}{instruction}{changes}");
-        }
+        recorder.executed(before, emulator, err);
 
         if outcome == Outcome::Halted {
             return End::Halted;

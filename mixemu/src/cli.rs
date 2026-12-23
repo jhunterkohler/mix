@@ -30,7 +30,9 @@ pub enum Command {
 
 /// What `run` and `debug` have in common.
 #[derive(Args, Debug)]
-pub struct Common {
+// Each is a command line flag.
+#[allow(clippy::struct_excessive_bools)]
+pub struct Options {
     /// The program: MIXAL source, or a `.mix` file from mixasm.
     #[arg()]
     pub program: PathBuf,
@@ -42,24 +44,13 @@ pub struct Common {
     #[arg(long, value_name = "N")]
     pub max_instructions: Option<u64>,
 
-    /// Output coloring.
-    #[arg(long, default_value_t = ColorChoice::Auto)]
-    pub colors: ColorChoice,
-}
-
-/// The options of `run`.
-#[derive(Args, Debug)]
-// Each is a command line flag.
-#[allow(clippy::struct_excessive_bools)]
-pub struct Options {
-    #[command(flatten)]
-    pub common: Common,
-
-    /// Print how many instructions were executed and the time they took.
+    /// Print how many instructions were executed and the time they took. In `debug`, at the end,
+    /// for the whole session.
     #[arg(long)]
     pub stats: bool,
 
-    /// Print how many times each line was executed and the time it took.
+    /// Print how many times each line was executed and the time it took. In `debug`, at the end,
+    /// for the whole session.
     #[arg(long)]
     pub profile: bool,
 
@@ -70,13 +61,17 @@ pub struct Options {
     /// Print the registers at the end.
     #[arg(long)]
     pub dump: bool,
+
+    /// Output coloring.
+    #[arg(long, default_value_t = ColorChoice::Auto)]
+    pub colors: ColorChoice,
 }
 
 /// The options of `debug`.
 #[derive(Args, Debug)]
 pub struct DebugOptions {
     #[command(flatten)]
-    pub common: Common,
+    pub options: Options,
 
     /// Run the commands in FILE first. Terminal input the program asks for is read from it too.
     #[arg(short = 'x', value_name = "FILE")]
