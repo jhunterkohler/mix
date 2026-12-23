@@ -62,13 +62,7 @@ async function stop() {
 
 async function start(ctx: ExtensionContext) {
     const config = workspace.getConfiguration(SECTION);
-    const server = locate(
-        "mixls",
-        "server.path",
-        ctx,
-        undefined,
-        output
-    );
+    const server = locate("mixls", "server.path", ctx, undefined, output);
 
     if (!server) {
         output.error("The language server was not found.");
