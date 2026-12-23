@@ -446,6 +446,42 @@ fn restart_keeps_breakpoints_and_zeroes_hits() {
 }
 
 #[test]
+fn replace_spec_keeps_id_and_options() {
+    let mut debugger = debugger(LOOP);
+    let options = Options { hit: Some(HitCondition::AtLeast(2)), ..Options::default() };
+    let id = add_with(&mut debugger, "5", options);
+    let other = add(&mut debugger, "START");
+    assert!(fired(resume(&mut debugger)).contains(&other));
+    resume(&mut debugger);
+    assert_eq!(hits(&debugger, id), 2);
+
+    let spec = BreakpointSpec::Code("*3002".parse().unwrap());
+    assert_eq!(debugger.replace_spec(id, spec.clone()), Ok(true));
+    let breakpoint = debugger.breakpoint(id).unwrap();
+    assert_eq!(breakpoint.spec, spec);
+    assert_eq!(breakpoint.resolved, Some(resolved(3002, 6)));
+    assert_eq!(breakpoint.options.hit, Some(HitCondition::AtLeast(2)));
+    assert_eq!(breakpoint.hits, 2);
+    let ids: Vec<_> = debugger.breakpoints().map(|breakpoint| breakpoint.id).collect();
+    assert_eq!(ids, [id, other]);
+
+    // A watchpoint has no resolved location.
+    let range = MemoryRange::new(address(100), address(100));
+    let watch = BreakpointSpec::Memory { range, field: None, on: Access::Write };
+    assert_eq!(debugger.replace_spec(id, watch.clone()), Ok(true));
+    assert_eq!(debugger.breakpoint(id).unwrap().spec, watch);
+    assert_eq!(debugger.breakpoint(id).unwrap().resolved, None);
+
+    // A location that does not resolve changes nothing.
+    let missing = BreakpointSpec::Code("MISSING".parse().unwrap());
+    let undefined = ResolveError::UndefinedLabel("MISSING".parse().unwrap());
+    assert_eq!(debugger.replace_spec(id, missing), Err(BreakpointError::Resolve(undefined)));
+    assert_eq!(debugger.breakpoint(id).unwrap().spec, watch);
+
+    assert_eq!(debugger.replace_spec(BreakpointId(99), spec), Ok(false));
+}
+
+#[test]
 fn reload_resolves_the_breakpoints_again() {
     let old = "* OLD\n ORIG 3000\nSTART NOP\n NOP\nLATER NOP\n HLT\n END START\n";
     let new = "* NEW\n* LONGER\n ORIG 3000\nSTART NOP\n HLT\n END START\n";

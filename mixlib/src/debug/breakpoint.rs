@@ -212,16 +212,42 @@ impl Debugger {
         spec: BreakpointSpec,
         options: Options,
     ) -> Result<BreakpointId, BreakpointError> {
-        let resolved = match &spec {
-            BreakpointSpec::Code(location) => Some(self.resolve(location)?),
-            _ => None,
-        };
+        let resolved = self.resolve_spec(&spec)?;
 
         self.last_id += 1;
         let id = BreakpointId(self.last_id);
         self.breakpoints.push(Breakpoint { id, spec, options, resolved, hits: 0 });
 
         Ok(id)
+    }
+
+    /// Replaces what a breakpoint stops on, keeping its identifier, options and hit count.
+    /// Returns whether there is such a breakpoint.
+    ///
+    /// A code location is resolved as [`add`](Self::add) resolves it. If it does not resolve,
+    /// the breakpoint is left as it was.
+    pub fn replace_spec(
+        &mut self,
+        id: BreakpointId,
+        spec: BreakpointSpec,
+    ) -> Result<bool, BreakpointError> {
+        let Some(index) = self.breakpoints.iter().position(|breakpoint| breakpoint.id == id) else {
+            return Ok(false);
+        };
+        let resolved = self.resolve_spec(&spec)?;
+
+        let breakpoint = &mut self.breakpoints[index];
+        breakpoint.spec = spec;
+        breakpoint.resolved = resolved;
+        Ok(true)
+    }
+
+    /// Where a code breakpoint on `spec` would be.
+    fn resolve_spec(&self, spec: &BreakpointSpec) -> Result<Option<Resolved>, BreakpointError> {
+        match spec {
+            BreakpointSpec::Code(location) => Ok(Some(self.resolve(location)?)),
+            _ => Ok(None),
+        }
     }
 
     /// Removes a breakpoint, returning whether there was one.

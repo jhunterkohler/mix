@@ -307,13 +307,9 @@ impl<'a> Args<'a> {
         expression(self.rest)
     }
 
-    /// The argument as a number, which is not 0.
+    /// The argument as a number, which may be 0.
     fn number(self) -> Result<u64, String> {
-        self.rest
-            .parse()
-            .ok()
-            .filter(|_| self.rest.bytes().all(|b| b.is_ascii_digit()))
-            .ok_or_else(|| self.not_a_number())
+        digits(self.rest).ok_or_else(|| self.not_a_number())
     }
 
     fn not_a_number(self) -> String {
@@ -348,8 +344,13 @@ fn parse_format(text: &str) -> Result<Format, String> {
     })
 }
 
+/// A number written in decimal digits alone, with no sign.
+fn digits(text: &str) -> Option<u64> {
+    text.parse().ok().filter(|_| text.bytes().all(|b| b.is_ascii_digit()))
+}
+
 fn breakpoint_id(text: &str) -> Result<BreakpointId, String> {
-    let id = text.parse().ok().filter(|_| text.bytes().all(|b| b.is_ascii_digit()));
+    let id = digits(text).and_then(|id| u32::try_from(id).ok());
 
     id.map(BreakpointId).ok_or_else(|| format!("`{text}` is not a breakpoint number"))
 }

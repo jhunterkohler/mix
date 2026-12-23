@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::{self, File};
-use std::io::{self, BufRead, BufReader, IsTerminal};
+use std::io::{self, BufRead, BufReader, IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -28,6 +28,23 @@ use crate::load;
 use crate::run::{Exit, Fetched, Recorder};
 use crate::show::{self, Kind};
 
+/// Whether a write to stdout has failed, as when it is a pipe whose reader has gone. The session
+/// then ends as `quit` ends it.
+static STDOUT_CLOSED: AtomicBool = AtomicBool::new(false);
+
+/// Writes a line to stdout as `println!` does, but notes a failure in [`STDOUT_CLOSED`] in place
+/// of panicking.
+macro_rules! say {
+    ($($arg:tt)*) => {
+        if writeln!(io::stdout(), $($arg)*).is_err() {
+            STDOUT_CLOSED.store(true, Ordering::SeqCst);
+        }
+    };
+}
+
+/// The exit code of a session ended by Ctrl-C, as a shell gives a process killed by SIGINT.
+const INTERRUPTED_EXIT: i32 = 130;
+
 /// How many instructions are run between checks for Ctrl-C.
 const SLICE: u64 = 10_000;
 
@@ -49,8 +66,18 @@ pub fn main(
     options: &DebugOptions,
 ) -> ExitCode {
     let interrupted = Arc::new(AtomicBool::new(false));
-    let flag = Arc::clone(&interrupted);
-    if let Err(error) = ctrlc::set_handler(move || flag.store(true, Ordering::SeqCst)) {
+    let running = Arc::new(AtomicBool::new(false));
+    let (flag, busy) = (Arc::clone(&interrupted), Arc::clone(&running));
+    // Ctrl-C pauses the program, or ends the session when there is none running. The devices are
+    // flushed whenever the program is not running, so no output is lost.
+    let handler = move || {
+        if busy.load(Ordering::SeqCst) {
+            flag.store(true, Ordering::SeqCst);
+        } else {
+            std::process::exit(INTERRUPTED_EXIT);
+        }
+    };
+    if let Err(error) = ctrlc::set_handler(handler) {
         eprintln!("warning: Ctrl-C cannot pause the program: {error}");
     }
 
@@ -79,12 +106,15 @@ pub fn main(
         list_next: None,
         max_instructions: options.max_instructions,
         interrupted,
+        running,
+        watch_targets: BTreeMap::new(),
     };
+    show::warn_restart_failures(session.debugger.emulator());
 
     let mut failed = false;
-    loop {
+    while !STDOUT_CLOSED.load(Ordering::SeqCst) {
         let line = match reader.read(PROMPT) {
-            Read::Line(line) => line,
+            Read::Line { text, .. } => text,
             Read::Interrupted => continue,
             Read::End => break,
         };
@@ -111,12 +141,17 @@ pub fn main(
         dump,
     );
 
-    if batch && failed { ExitCode::from(1) } else { ExitCode::SUCCESS }
+    // A line that could not be read is a command that failed.
+    if batch && (failed || reader.failed) { ExitCode::from(1) } else { ExitCode::SUCCESS }
 }
 
 /// What a line read gave.
 enum Read {
-    Line(String),
+    Line {
+        text: String,
+        /// Whether it was typed at a terminal, which showed it as it was typed.
+        typed: bool,
+    },
     /// Ctrl-C at a prompt.
     Interrupted,
     /// There are no more lines.
@@ -134,6 +169,8 @@ enum Source {
 /// says to stop at the end of the script.
 struct Reader {
     sources: VecDeque<Source>,
+    /// Whether a line could not be read.
+    failed: bool,
 }
 
 impl Reader {
@@ -156,12 +193,7 @@ impl Reader {
             });
         }
 
-        Ok(Self { sources })
-    }
-
-    /// Whether lines are typed at a terminal, which shows them as they are typed.
-    fn is_interactive(&self) -> bool {
-        matches!(self.sources.front(), Some(Source::Editor(_)))
+        Ok(Self { sources, failed: false })
     }
 
     /// Reads a line, showing `prompt` if it is typed.
@@ -174,12 +206,12 @@ impl Reader {
                             // Only the history is lost.
                             let _ = editor.add_history_entry(&line);
                         }
-                        return Read::Line(line);
+                        return Read::Line { text: line, typed: true };
                     }
                     Err(ReadlineError::Interrupted) => return Read::Interrupted,
                     // A terminal can be read again after Ctrl-D.
                     Err(ReadlineError::Eof) => return Read::End,
-                    Err(error) => eprintln!("error: {error}"),
+                    Err(error) => self.fail(&error),
                 },
                 Source::Lines(lines) => {
                     let mut line = String::new();
@@ -187,14 +219,15 @@ impl Reader {
                         Ok(0) => {}
                         Ok(_) => {
                             let line = line.strip_suffix('\n').unwrap_or(&line);
-                            return Read::Line(line.strip_suffix('\r').unwrap_or(line).to_owned());
+                            let text = line.strip_suffix('\r').unwrap_or(line).to_owned();
+                            return Read::Line { text, typed: false };
                         }
                         // The line has been read past.
                         Err(error) if error.kind() == io::ErrorKind::InvalidData => {
-                            eprintln!("error: {error}");
+                            self.fail(&error);
                             continue;
                         }
-                        Err(error) => eprintln!("error: {error}"),
+                        Err(error) => self.fail(&error),
                     }
                 }
             }
@@ -202,6 +235,12 @@ impl Reader {
         }
 
         Read::End
+    }
+
+    /// Says why a line could not be read.
+    fn fail(&mut self, error: &dyn std::error::Error) {
+        eprintln!("error: {error}");
+        self.failed = true;
     }
 }
 
@@ -239,7 +278,13 @@ struct Session {
     /// The line `list` goes on from.
     list_next: Option<usize>,
     max_instructions: Option<u64>,
+    /// Set by Ctrl-C while the program runs.
     interrupted: Arc<AtomicBool>,
+    /// Whether Ctrl-C pauses the program rather than ending the session: from the start of a
+    /// run until the devices are flushed after it.
+    running: Arc<AtomicBool>,
+    /// What each watchpoint was asked for, to find it again in a program loaded again.
+    watch_targets: BTreeMap<BreakpointId, (Target, Access)>,
     /// What `--trace`, `--profile` and `--stats` ask for, over the whole session.
     recorder: Recorder,
 }
@@ -254,8 +299,9 @@ impl Session {
             }
             Command::Run => {
                 self.flush();
-                self.reload_if_changed();
+                // Before a reload sets the hit counts back to 0.
                 self.rebase_ignores();
+                self.reload_if_changed();
                 // Lines typed for the last run are not for this one, which may also be given
                 // input after the last run's ended.
                 if self.input.is_some() {
@@ -266,6 +312,7 @@ impl Session {
                     self.input = Some(input);
                 }
                 self.debugger.restart();
+                show::warn_restart_failures(self.debugger.emulator());
                 self.go(Resume::Continue, reader)?;
             }
             Command::Continue | Command::Step(_) | Command::Next(_) => {
@@ -292,7 +339,8 @@ impl Session {
             }
             Command::Watch { target, on } => self.watch(&target, on)?,
             Command::DeviceBreak(unit) => {
-                self.add(BreakpointSpec::Device { unit }, Options::default(), Kind::Device(unit))?;
+                let kind = Kind::Device(unit);
+                self.add(BreakpointSpec::Device { unit }, Options::default(), kind)?;
             }
             Command::Condition { id, condition } => {
                 let mut options = self.options(id)?;
@@ -302,15 +350,14 @@ impl Session {
             Command::Ignore { id, count } => self.ignore(id, count)?,
             Command::Delete(ids) => {
                 for id in self.ids(ids)? {
-                    self.debugger.remove(id);
-                    self.kinds.remove(&id);
+                    self.delete(id);
                 }
             }
             Command::Disable(ids) => self.enable(ids, false)?,
             Command::Enable(ids) => self.enable(ids, true)?,
             Command::Print { format, expression } => {
                 let value = self.debugger.evaluate(&expression).map_err(|e| e.to_string())?;
-                println!("$ {expression} = {}", show::value(value, format)?);
+                say!("$ {expression} = {}", show::value(value, format)?);
             }
             Command::Examine { format, address, count } => {
                 let address = self.address(&address)?;
@@ -321,7 +368,7 @@ impl Session {
                 self.last_display += 1;
                 self.displays.push((self.last_display, expression));
                 if let Some(display) = self.displays.last() {
-                    println!("{}", self.display(display));
+                    say!("{}", self.display(display));
                 }
             }
             Command::Undisplay(number) => {
@@ -345,9 +392,9 @@ impl Session {
                 self.debugger.emulator_mut().machine_mut().set_location(resolved.address.into());
                 self.debugger.mark_stopped();
                 self.list_next = None;
-                println!("{}", show::here(&self.debugger));
+                say!("{}", show::here(&self.debugger));
             }
-            Command::Help => println!("{HELP}"),
+            Command::Help => say!("{HELP}"),
             Command::Quit => return Ok(Flow::Quit),
         }
 
@@ -377,9 +424,11 @@ impl Session {
     ///
     /// To trace or profile, the slices are of one instruction.
     fn run(&mut self, mode: Resume, reader: &mut Reader) -> End {
+        // Cleared by `report`.
+        self.running.store(true, Ordering::SeqCst);
         self.interrupted.store(false, Ordering::SeqCst);
         let start = self.debugger.instructions();
-        let mut log = |line: &str| println!("{line}");
+        let mut log = |line: &str| say!("{line}");
         let mut mode = Some(mode);
         let per_instruction = self.recorder.per_instruction();
         let size = if per_instruction { 1 } else { SLICE };
@@ -409,7 +458,10 @@ impl Session {
                     if let Some(max) = self.max_instructions.filter(|&max| executed >= max) {
                         return End::Limit(max);
                     }
-                    if self.interrupted.load(Ordering::SeqCst) {
+                    // Nothing more can be shown once stdout has closed.
+                    if self.interrupted.load(Ordering::SeqCst)
+                        || STDOUT_CLOSED.load(Ordering::SeqCst)
+                    {
                         return End::Interrupted;
                     }
                 }
@@ -430,13 +482,12 @@ impl Session {
         let Some(input) = &self.input else { return true };
 
         loop {
-            let shown = reader.is_interactive();
             match reader.read(INPUT_PROMPT) {
-                Read::Line(line) => {
-                    if !shown {
-                        println!("{INPUT_PROMPT}{line}");
+                Read::Line { text, typed } => {
+                    if !typed {
+                        say!("{INPUT_PROMPT}{text}");
                     }
-                    match input.push(&line) {
+                    match input.push(&text) {
                         Ok(()) => return true,
                         Err(error) => eprintln!("error: {error}"),
                     }
@@ -453,38 +504,39 @@ impl Session {
     /// Shows why the program stopped, and the displays.
     fn report(&mut self, end: End) -> Result<(), String> {
         self.flush();
+        self.running.store(false, Ordering::SeqCst);
         self.list_next = None;
         let here = || show::here(&self.debugger);
 
         match end {
             End::Limit(max) => {
-                println!("Stopped after {max} instructions (--max-instructions).");
-                println!("{}", here());
+                say!("Stopped after {max} instructions (--max-instructions).");
+                say!("{}", here());
             }
             End::Interrupted => {
-                println!("Interrupted.");
-                println!("{}", here());
+                say!("Interrupted.");
+                say!("{}", here());
             }
             End::Stop(Stop::Breakpoint(hits)) => self.show_hits(&hits),
             // `run` sees to limits, so there are none here.
-            End::Stop(Stop::Step | Stop::LimitReached) => println!("{}", here()),
+            End::Stop(Stop::Step | Stop::LimitReached) => say!("{}", here()),
             End::Stop(Stop::Halted) => {
                 let emulator = self.debugger.emulator();
                 let instructions = self.debugger.instructions();
-                println!("Halted after {instructions} instructions, {}u.", emulator.clock());
+                say!("Halted after {instructions} instructions, {}u.", emulator.clock());
             }
             End::Stop(Stop::Fault(fault)) => {
-                println!("Fault: {}", fault.kind);
-                println!("{}", here());
+                say!("Fault: {}", fault.kind);
+                say!("{}", here());
             }
             End::Stop(Stop::NeedsInput { unit }) => {
-                println!("Waiting for input from unit {}.", unit.to_usize());
-                println!("{}", here());
+                say!("Waiting for input from unit {}.", unit.to_usize());
+                say!("{}", here());
             }
             End::Stop(Stop::ConditionError { id, error, hits }) => {
-                println!("The condition of breakpoint {} failed: {error}", id.0);
+                say!("The condition of breakpoint {} failed: {error}", id.0);
                 if hits.is_empty() {
-                    println!("{}", here());
+                    say!("{}", here());
                 }
                 self.show_hits(&hits);
             }
@@ -492,7 +544,7 @@ impl Session {
         }
 
         for display in &self.displays {
-            println!("{}", self.display(display));
+            say!("{}", self.display(display));
         }
         Ok(())
     }
@@ -504,18 +556,18 @@ impl Session {
             let kind = self.kinds.get(&hit.id).cloned().unwrap_or(Kind::Breakpoint);
             match &kind {
                 Kind::Breakpoint | Kind::Temporary | Kind::LogPoint => {
-                    println!("{} {}, {}", kind.title(), hit.id.0, show::here(&self.debugger));
+                    say!("{} {}, {}", kind.title(), hit.id.0, show::here(&self.debugger));
                 }
                 Kind::Watch { on, range, .. } => {
                     watched = true;
-                    println!("{} {}: {}", kind.title(), hit.id.0, kind.what().unwrap_or_default());
+                    say!("{} {}: {}", kind.title(), hit.id.0, kind.what().unwrap_or_default());
                     for change in &hit.changes {
                         print_lines(show::change(change, *range, *on));
                     }
                 }
                 Kind::Device(_) => {
                     watched = true;
-                    println!("{} {}: {}", kind.title(), hit.id.0, kind.what().unwrap_or_default());
+                    say!("{} {}: {}", kind.title(), hit.id.0, kind.what().unwrap_or_default());
                 }
             }
             // A temporary one is gone.
@@ -526,9 +578,9 @@ impl Session {
 
         if watched {
             if let Some(address) = self.debugger.last_instruction() {
-                println!("  by {}", show::instruction(&self.debugger, address));
+                say!("  by {}", show::instruction(&self.debugger, address));
             }
-            println!("{}", show::here(&self.debugger));
+            say!("{}", show::here(&self.debugger));
         }
     }
 
@@ -551,16 +603,61 @@ impl Session {
 
         match load::program(&self.path, &load::renderer(self.colors)) {
             Ok((program, source)) => {
-                println!("'{}' has changed; loaded it again.", self.path.display());
+                say!("'{}' has changed; loaded it again.", self.path.display());
                 for (breakpoint, error) in self.debugger.reload(program, source) {
-                    println!("Deleted breakpoint {}: {error}", breakpoint.id.0);
+                    say!("Deleted breakpoint {}: {error}", breakpoint.id.0);
                     self.kinds.remove(&breakpoint.id);
+                    self.watch_targets.remove(&breakpoint.id);
                 }
+                self.drop_unknown_lines();
+                self.watch_again();
                 self.recorder.reload(self.debugger.program(), self.debugger.source());
                 self.loaded = Some(contents);
                 self.list_next = None;
             }
             Err(error) => eprintln!("error: {error:#}; keeping the program loaded before"),
+        }
+    }
+
+    /// Deletes the code breakpoints on lines, if the program's line numbers may no longer be those
+    /// of its source file.
+    fn drop_unknown_lines(&mut self) {
+        let unknown: Vec<(BreakpointId, String)> = self
+            .debugger
+            .breakpoints()
+            .filter_map(|breakpoint| match &breakpoint.spec {
+                BreakpointSpec::Code(location) => {
+                    self.lines_known(location).err().map(|why| (breakpoint.id, why))
+                }
+                _ => None,
+            })
+            .collect();
+
+        for (id, why) in unknown {
+            say!("Deleted breakpoint {}: {why}", id.0);
+            self.delete(id);
+        }
+    }
+
+    /// Finds what each watchpoint watches in the program as it is now, deleting those that no
+    /// longer watch anything.
+    fn watch_again(&mut self) {
+        for (id, (target, on)) in self.watch_targets.clone() {
+            let spec = self.watch_spec(&target, on).map(|(spec, ..)| spec);
+            let same = |spec: &BreakpointSpec| {
+                self.debugger.breakpoint(id).is_some_and(|breakpoint| breakpoint.spec == *spec)
+            };
+            let replaced = match spec {
+                Ok(spec) if same(&spec) => Ok(()),
+                Ok(spec) => {
+                    self.debugger.replace_spec(id, spec).map(drop).map_err(|e| e.to_string())
+                }
+                Err(why) => Err(why),
+            };
+            if let Err(why) = replaced {
+                say!("Deleted breakpoint {}: {why}", id.0);
+                self.delete(id);
+            }
         }
     }
 
@@ -571,23 +668,28 @@ impl Session {
         }
     }
 
-    fn add(&mut self, spec: BreakpointSpec, options: Options, kind: Kind) -> Result<(), String> {
+    fn add(
+        &mut self,
+        spec: BreakpointSpec,
+        options: Options,
+        kind: Kind,
+    ) -> Result<BreakpointId, String> {
         let id = self.debugger.add(spec, options).map_err(|error| error.to_string())?;
         let breakpoint = self.debugger.breakpoint(id).expect("the breakpoint was added");
 
         match (breakpoint.resolved, kind.what()) {
             (Some(resolved), _) => {
-                println!("{} {} {}", kind.title(), id.0, show::resolved(resolved));
+                say!("{} {} {}", kind.title(), id.0, show::resolved(resolved));
             }
-            (None, what) => println!("{} {}: {}", kind.title(), id.0, what.unwrap_or_default()),
+            (None, what) => say!("{} {}: {}", kind.title(), id.0, what.unwrap_or_default()),
         }
         self.kinds.insert(id, kind);
-        Ok(())
+        Ok(id)
     }
 
     fn add_code(&mut self, location: Location, options: Options, kind: Kind) -> Result<(), String> {
         self.lines_known(&location)?;
-        self.add(BreakpointSpec::Code(location), options, kind)
+        self.add(BreakpointSpec::Code(location), options, kind).map(drop)
     }
 
     /// Refuses a line if the program's line numbers may not be those of its source file: if it
@@ -610,6 +712,18 @@ impl Session {
     }
 
     fn watch(&mut self, target: &Target, on: Access) -> Result<(), String> {
+        let (spec, text, range) = self.watch_spec(target, on)?;
+        let id = self.add(spec, Options::default(), Kind::Watch { on, target: text, range })?;
+        self.watch_targets.insert(id, (target.clone(), on));
+        Ok(())
+    }
+
+    /// What a watchpoint on `target` stops on, the target as typed, and whether it is a range.
+    fn watch_spec(
+        &self,
+        target: &Target,
+        on: Access,
+    ) -> Result<(BreakpointSpec, String, bool), String> {
         let register = |register| match on {
             Access::Write | Access::Change => Ok(BreakpointSpec::Register { register }),
             Access::Read | Access::ReadWrite => {
@@ -643,7 +757,14 @@ impl Session {
             }
         };
 
-        self.add(spec, Options::default(), Kind::Watch { on, target: text, range })
+        Ok((spec, text, range))
+    }
+
+    /// Deletes a breakpoint and what the session knows of it.
+    fn delete(&mut self, id: BreakpointId) {
+        self.debugger.remove(id);
+        self.kinds.remove(&id);
+        self.watch_targets.remove(&id);
     }
 
     fn options(&self, id: BreakpointId) -> Result<Options, String> {
@@ -702,9 +823,9 @@ impl Session {
         self.debugger.update(id, options);
 
         match count {
-            0 => println!("Will stop at the next hit of breakpoint {}.", id.0),
-            1 => println!("Will ignore the next hit of breakpoint {}.", id.0),
-            count => println!("Will ignore the next {count} hits of breakpoint {}.", id.0),
+            0 => say!("Will stop at the next hit of breakpoint {}.", id.0),
+            1 => say!("Will ignore the next hit of breakpoint {}.", id.0),
+            count => say!("Will ignore the next {count} hits of breakpoint {}.", id.0),
         }
         Ok(())
     }
@@ -744,6 +865,9 @@ impl Session {
         let around = |line: usize| line.saturating_sub(LIST_LINES / 2).max(1);
 
         let first = match location {
+            Some(Location::Line(line)) if line > lines => {
+                return Err(format!("line {line} is past the end of the source"));
+            }
             Some(Location::Line(line)) => around(line),
             Some(location) => {
                 let resolved = self.debugger.resolve(&location).map_err(|e| e.to_string())?;
@@ -763,7 +887,7 @@ impl Session {
         }
 
         let last = (first + LIST_LINES - 1).min(lines);
-        println!("{}", show::source(&self.debugger, first, last));
+        say!("{}", show::source(&self.debugger, first, last));
         self.list_next = Some(last + 1);
         Ok(())
     }
@@ -781,7 +905,7 @@ impl Session {
             }
             Info::Symbols => print_lines(show::symbols(debugger)),
             Info::Devices => print_lines(show::devices(debugger)),
-            Info::Line => println!("{}", show::here(debugger)),
+            Info::Line => say!("{}", show::here(debugger)),
         }
     }
 }
@@ -792,6 +916,27 @@ fn no_breakpoint(id: BreakpointId) -> String {
 
 fn print_lines(lines: Vec<String>) {
     for line in lines {
-        println!("{line}");
+        say!("{line}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lines_from_a_script_are_not_typed() {
+        let script = Source::Lines(Box::new(io::Cursor::new("p 1\n")));
+        let mut reader = Reader { sources: VecDeque::from([script]), failed: false };
+
+        match reader.read(PROMPT) {
+            Read::Line { text, typed } => {
+                assert_eq!(text, "p 1");
+                assert!(!typed);
+            }
+            _ => panic!("no line"),
+        }
+        assert!(matches!(reader.read(PROMPT), Read::End));
+        assert!(!reader.failed);
     }
 }

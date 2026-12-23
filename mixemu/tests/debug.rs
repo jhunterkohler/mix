@@ -163,8 +163,13 @@ impl Interactive {
 
     /// Waits for `mixemu` to exit, doing `meanwhile` every so often until it does. Returns its
     /// stdout, its stderr and how it exited.
-    fn finish(mut self, mut meanwhile: impl FnMut(u32)) -> (String, String, ExitStatus) {
+    fn finish(mut self, meanwhile: impl FnMut(u32)) -> (String, String, ExitStatus) {
         self.stdin = None;
+        self.wait(meanwhile)
+    }
+
+    /// Waits for `mixemu` to exit as [`finish`](Self::finish) does, but with stdin still open.
+    fn wait(mut self, mut meanwhile: impl FnMut(u32)) -> (String, String, ExitStatus) {
         let deadline = Instant::now() + TIMEOUT;
 
         let status = loop {
@@ -784,6 +789,22 @@ fn the_instruction_limit_stops_each_command() {
 }
 
 #[cfg(unix)]
+/// Sends SIGINT to `mixemu`, and again every half second in case one is lost.
+fn ctrl_c() -> impl FnMut(u32) {
+    let mut waited = 0;
+
+    move |pid| {
+        if waited % 10 == 0 {
+            let kill = std::process::Command::new("kill")
+                .args(["-INT", &pid.to_string()])
+                .status()
+                .unwrap();
+            assert!(kill.success());
+        }
+        waited += 1;
+    }
+}
+
 #[test]
 fn ctrl_c_interrupts_the_program() {
     let ws = Workspace::new();
@@ -793,18 +814,7 @@ fn ctrl_c_interrupts_the_program() {
     // Printed once the program runs, after the handler is set.
     mixemu.wait_for("HELLO");
 
-    // Sent again every half second, in case one is lost.
-    let mut waited = 0;
-    let (stdout, stderr, status) = mixemu.finish(|pid| {
-        if waited % 10 == 0 {
-            let kill = std::process::Command::new("kill")
-                .args(["-INT", &pid.to_string()])
-                .status()
-                .unwrap();
-            assert!(kill.success());
-        }
-        waited += 1;
-    });
+    let (stdout, stderr, status) = mixemu.finish(ctrl_c());
 
     let hello = format!("HELLO{}", " ".repeat(115));
     assert_eq!(
@@ -813,6 +823,21 @@ fn ctrl_c_interrupts_the_program() {
         "stderr: {stderr}"
     );
     assert!(status.success(), "{status:?}");
+}
+
+#[test]
+fn ctrl_c_at_the_prompt_ends_the_session() {
+    let ws = Workspace::new();
+    ws.write("program.mixal", LOOP);
+    let mut mixemu = Interactive::spawn(&ws, "program.mixal");
+    mixemu.send("p 1\n");
+    // Printed after the handler is set.
+    mixemu.wait_for("$ 1 = 1");
+
+    let (stdout, stderr, status) = mixemu.wait(ctrl_c());
+
+    assert_eq!(stdout, lines(&["$ 1 = 1"]), "stderr: {stderr}");
+    assert_eq!(status.code(), Some(130), "stderr: {stderr}");
 }
 
 /// Puts 1 in rA, then adds 1. `MID` is on line 4, at 3001.
@@ -996,4 +1021,186 @@ fn profile_and_dump_at_the_end() {
         "ov  = off",
         "ci  = equal",
     ]));
+}
+
+/// `LOOP` counting to one, with the lines in the same places.
+const ONCE: &str = "\
+* count to one
+X        EQU  100
+         ORIG 3000
+START    ENT1 0
+1H       INC1 1
+         ST1  X
+         CMP1 =1=
+         JL   1B
+         HLT
+         END  START
+";
+
+#[test]
+fn ignore_counts_survive_a_reload() {
+    let ws = Workspace::new();
+    ws.write("program.mixal", ONCE);
+    let mut mixemu = Interactive::spawn(&ws, "program.mixal");
+    mixemu.send("b 6\nignore 1 2\nr\n");
+    mixemu.wait_for("Halted");
+
+    ws.write("program.mixal", LOOP);
+    mixemu.send("r\np rI1\n");
+    let (stdout, stderr, status) = mixemu.finish(|_| {});
+
+    assert_eq!(
+        stdout,
+        lines(&[
+            "Breakpoint 1 at 3002: line 6",
+            "Will ignore the next 2 hits of breakpoint 1.",
+            // The first hit was ignored.
+            "Halted after 6 instructions, 17u.",
+            "'program.mixal' has changed; loaded it again.",
+            // The second hit is ignored, and the third stops.
+            "Breakpoint 1, line 6 (3002): ST1  X",
+            "$ rI1 = 2",
+        ]),
+        "stderr: {stderr}"
+    );
+    assert!(status.success());
+}
+
+/// Assembles `source` from `program.mixal` into `program.mix`.
+fn write_mix(ws: &Workspace, source: &str) {
+    ws.write("program.mixal", source);
+    let ast: Ast = source.parse().unwrap();
+    let mut program = assemble(&ast, source, Some(ws.path("program.mixal"))).result.unwrap();
+    program.encode(fs::File::create(ws.path("program.mix")).unwrap()).unwrap();
+}
+
+#[test]
+fn a_reload_from_a_mix_with_a_changed_source_drops_line_breakpoints() {
+    let ws = Workspace::new();
+    write_mix(&ws, LOOP);
+    let mut mixemu = Interactive::spawn(&ws, "program.mix");
+    mixemu.send("b 6\nb START\nr\n");
+    mixemu.wait_for("Breakpoint 2,");
+
+    let edited = format!("* EDITED\n{LOOP}");
+    write_mix(&ws, &edited);
+    ws.write("program.mixal", &format!("* AGAIN\n{edited}"));
+    mixemu.send("r\n");
+    let (stdout, stderr, status) = mixemu.finish(|_| {});
+
+    let why = format!(
+        "line numbers cannot be used, as '{}' has changed since the program was assembled from \
+         it or cannot be read; use a label or an address",
+        ws.path("program.mixal").display()
+    );
+    assert_eq!(
+        stdout,
+        lines(&[
+            "Breakpoint 1 at 3002: line 6",
+            "Breakpoint 2 at 3000: line 4",
+            "Breakpoint 2, line 4 (3000): START    ENT1 0",
+            "'program.mix' has changed; loaded it again.",
+            &format!("Deleted breakpoint 1: {why}"),
+            "Breakpoint 2, line 5 (3000): ENT1 0",
+        ]),
+        "stderr: {stderr}"
+    );
+    assert!(status.success());
+}
+
+/// Stores 7 in `X`, which is at 3003, as is `Y` at 3004.
+const STORE: &str = "         ORIG 3000
+START    ENT1 7
+         ST1  X
+         HLT
+X        CON  0
+Y        CON  0
+         END  START
+";
+
+/// `STORE` with a line before `X`, which moves it to 3004, and without `Y`.
+const MOVED: &str = "         ORIG 3000
+START    ENT1 7
+         ST1  X
+         HLT
+         NOP
+X        CON  0
+         END  START
+";
+
+#[test]
+fn a_reload_moves_watchpoints_with_their_labels() {
+    let ws = Workspace::new();
+    ws.write("program.mixal", STORE);
+    let mut mixemu = Interactive::spawn(&ws, "program.mixal");
+    mixemu.send("watch X\nwatch Y\nr\n");
+    mixemu.wait_for("  by ");
+
+    ws.write("program.mixal", MOVED);
+    mixemu.send("r\np X\n");
+    let (stdout, stderr, status) = mixemu.finish(|_| {});
+
+    let fired = [
+        "Watchpoint 1: X",
+        "  old = + 00 00 00 00 00 = 0",
+        "  new = + 00 00 00 00 07 = 7",
+        "  by line 3 (3001): ST1  X",
+        "line 4 (3002): HLT",
+    ];
+    let mut expected = vec!["Watchpoint 1: X", "Watchpoint 2: Y"];
+    expected.extend(fired);
+    expected.extend([
+        "'program.mixal' has changed; loaded it again.",
+        "Deleted breakpoint 2: symbol Y is not defined",
+    ]);
+    expected.extend(fired);
+    expected.push("$ X = 3004");
+    assert_eq!(stdout, lines(&expected), "stderr: {stderr}");
+    assert!(status.success());
+}
+
+#[test]
+fn list_past_the_end_names_the_line_asked_for() {
+    let ws = Workspace::new();
+    let assert = ws.batch(LOOP, "list 500\nlist 12\n");
+
+    assert_output(&assert, &[] as &[&str]);
+    assert.failure().code(1).stderr(lines(&[
+        "error: line 500 is past the end of the source",
+        "error: line 12 is past the end of the source",
+    ]));
+}
+
+#[test]
+fn a_script_line_that_is_not_utf8_fails_the_batch() {
+    let ws = Workspace::new();
+    ws.write("program.mixal", LOOP);
+    fs::write(ws.path("script.txt"), b"p 1\n\xFF\np 2\n").unwrap();
+    let assert = ws.command().args(["--batch", "-x", "script.txt", "program.mixal"]).assert();
+
+    assert_output(&assert, &["$ 1 = 1", "$ 2 = 2"]);
+    assert!(stderr(&assert).contains("error: "), "{}", stderr(&assert));
+    assert.failure().code(1);
+}
+
+#[test]
+fn a_closed_stdout_ends_the_session_without_a_panic() {
+    let ws = Workspace::new();
+    ws.write("program.mixal", LOOP);
+    ws.write("script.txt", "p 1\nhelp\nb 6\nr\nc\nc\n");
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_mixemu"))
+        .current_dir(ws.dir.path())
+        .args(["debug", "--colors", "never", "--batch", "-x", "script.txt", "program.mixal"])
+        .stdin(Stdio::null())
+        .stdout(writer)
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_ne!(output.status.code(), Some(101), "{stderr}");
+    assert!(!stderr.contains("panicked"), "{stderr}");
 }
