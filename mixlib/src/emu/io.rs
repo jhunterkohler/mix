@@ -143,6 +143,13 @@ impl Devices {
         }
     }
 
+    /// Returns the devices that could not be restarted at the last reset.
+    pub(super) fn restart_failures(&self) -> impl Iterator<Item = (DeviceUnit, &DeviceError)> {
+        DeviceUnit::iter().filter_map(|unit| {
+            self.units[unit.to_usize()].restart_error.as_ref().map(|error| (unit, error))
+        })
+    }
+
     /// Returns the unit whose input, unfinished at `time`, is going to some of `range`.
     pub(super) fn input_using(&self, range: MemoryRange, time: u64) -> Option<DeviceUnit> {
         self.using(range, time, false)

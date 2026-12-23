@@ -277,6 +277,24 @@ mod tests {
     }
 
     #[test]
+    fn delta_sigma_and_pi_pass_through_devices() {
+        let mut reader = CardReader::new(lines("ΔΣΠ\n"));
+        let block = read(&mut reader).unwrap();
+        let (_, bytes) = block[0].to_sign_bytes();
+        assert_eq!(bytes.map(Byte::to_u8), [10, 20, 21, 0, 0]);
+        assert_eq!(block[1..], words("", 16)[1..]);
+
+        let output = SharedBuffer::default();
+        let mut printer = LinePrinter::new(output.clone());
+        printer.output(Word::POS_ZERO, &words("ΔΣΠ", 24)).unwrap();
+        assert!(output.take().starts_with("ΔΣΠ".as_bytes()));
+
+        let mut punch = CardPunch::new(output.clone());
+        punch.output(Word::POS_ZERO, &words("ΔΣΠ", 16)).unwrap();
+        assert!(output.take().starts_with("ΔΣΠ".as_bytes()));
+    }
+
+    #[test]
     fn card_reader_pads_short_line_with_blanks() {
         let mut reader = CardReader::new(lines("HI\n"));
         assert_eq!(read(&mut reader).unwrap(), words("HI", 16));

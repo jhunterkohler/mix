@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 use std::cmp::Ordering;
+use std::io::Cursor;
 use std::rc::Rc;
 
 use mixlib::asm::assemble;
@@ -436,6 +437,17 @@ fn observer_is_not_told_of_a_faulting_instruction() {
     step_fault_with(&mut emulator, &mut recorder);
 
     assert_eq!(recorder.reads, Vec::new());
+    assert_eq!(recorder.writes, Vec::new());
+    assert_eq!(recorder.ios, Vec::new());
+
+    let mut emulator = load(" ORIG 0\n ST1 4000\n END 0");
+    let mut recorder = Recorder::default();
+
+    step_fault_with(&mut emulator, &mut recorder);
+
+    assert_eq!(recorder.reads, Vec::new());
+    assert_eq!(recorder.writes, Vec::new());
+    assert_eq!(recorder.ios, Vec::new());
 }
 
 #[test]
@@ -1634,4 +1646,75 @@ fn flush_flushes_every_device_and_names_one_that_fails() {
     assert_eq!(error, FlushError { unit: DeviceUnit::Tape1, error: DeviceError("stuck".into()) });
     assert_eq!(error.to_string(), "device unit 1: stuck");
     assert_eq!(flushes.get(), 2, "a failure does not keep later units from being flushed");
+}
+
+#[test]
+fn restart_failures_are_listed_after_loading() {
+    let mut emulator = Emulator::new();
+    emulator.attach(DeviceUnit::Tape0, Box::new(Stuck)).unwrap();
+    assert_eq!(emulator.restart_failures().count(), 0);
+
+    let emulator = load_into(emulator, " ORIG 0\n HLT\n END 0");
+
+    let failures: Vec<_> = emulator.restart_failures().collect();
+    assert_eq!(failures, [(DeviceUnit::Tape0, &DeviceError("jammed".into()))]);
+}
+
+#[test]
+fn reattaching_clears_a_restart_failure() {
+    let mut emulator = load_into(Emulator::new(), " ORIG 0\n IN 1000(0)\n HLT\n END 0");
+    emulator.attach(DeviceUnit::Tape0, Box::new(Stuck)).unwrap();
+    emulator.reset();
+    assert_eq!(emulator.restart_failures().count(), 1);
+
+    emulator.attach(DeviceUnit::Tape0, Box::new(Tape::new(Cursor::new(Vec::new())))).unwrap();
+
+    assert_eq!(emulator.restart_failures().count(), 0);
+    assert_eq!(emulator.step().unwrap(), Outcome::Executed);
+}
+
+#[test]
+fn waiting_at_a_saturated_clock() {
+    let mut timing = Timing::default();
+    timing.set_all(DeviceKind::LinePrinter, u64::MAX);
+    let mut emulator = Emulator::with_timing(timing);
+    emulator.attach(DeviceUnit::LinePrinter, Box::new(LinePrinter::new(Vec::new()))).unwrap();
+    let mut emulator = load_into(emulator, " ORIG 0\n OUT 0(18)\n OUT 0(18)\n HLT\n END 0");
+
+    emulator.step().unwrap();
+    emulator.step().unwrap();
+
+    assert_eq!(emulator.clock(), u64::MAX);
+    finish(&mut emulator);
+}
+
+#[test]
+fn an_instruction_that_waits_is_observed_once() {
+    let queue = InputQueue::default();
+    let mut emulator = Emulator::with_timing(latency(100));
+    emulator.attach(DeviceUnit::CardReader, Box::new(CardReader::new(queue.clone()))).unwrap();
+    let mut emulator = load_into(emulator, " ORIG 0\n IN 1000(16)\n IN 1100(16)\n HLT\n END 0");
+    queue.push("A").unwrap();
+    queue.push("B").unwrap();
+    let mut recorder = Recorder::default();
+
+    emulator.step_with(&mut recorder).unwrap();
+    emulator.step_with(&mut recorder).unwrap();
+
+    let input = (DeviceUnit::CardReader, IoOperation::Input);
+    assert_eq!(recorder.ios, [input, input]);
+}
+
+#[test]
+fn a_block_may_end_at_the_last_word() {
+    let mut emulator = load_into(Emulator::new(), " ORIG 0\n IN 3900(0)\n HLT\n END 0");
+    let mut tape = Tape::new(Cursor::new(Vec::new()));
+    let block: Vec<Word> = (1..=100).map(|x| Word::try_from(x).unwrap()).collect();
+    tape.output(Word::POS_ZERO, &block).unwrap();
+    tape.restart().unwrap();
+    emulator.attach(DeviceUnit::Tape0, Box::new(tape)).unwrap();
+
+    finish(&mut emulator);
+
+    assert_eq!(emulator.machine().memory()[address(3999)], word!(100));
 }

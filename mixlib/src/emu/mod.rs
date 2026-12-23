@@ -8,7 +8,7 @@
 //! waits, and so does `HLT`, which waits for every unit.
 
 use crate::asm::{Instruction, Program};
-use crate::dev::{Device, DeviceUnit};
+use crate::dev::{Device, DeviceError, DeviceUnit};
 use crate::emu::execute::Execution;
 use crate::emu::io::Devices;
 use crate::mem::MemoryAddress;
@@ -161,6 +161,13 @@ impl Emulator {
         self.machine.reset();
         self.devices.reset();
         self.clock = 0;
+    }
+
+    /// Returns the devices that could not be restarted by the last [`reset`](Self::reset) or
+    /// [`load`](Self::load), with why. The next operation on each faults, until the device is
+    /// attached again.
+    pub fn restart_failures(&self) -> impl Iterator<Item = (DeviceUnit, &DeviceError)> {
+        self.devices.restart_failures()
     }
 
     /// Returns the state of the machine.

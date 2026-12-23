@@ -11,9 +11,9 @@ use super::{
 
 /// Opens `path` as the device for `unit`.
 ///
-/// An output file (card punch, printer) is emptied first; tape, disk and paper tape files are
-/// created if missing. A terminal reads its input from the file and writes to `terminal_output`,
-/// which other units ignore.
+/// Every file is created if missing. An output file (card punch, printer) keeps its contents until
+/// the device is restarted, as loading a program does. A terminal reads its input from the file and writes to
+/// `terminal_output`, which other units ignore.
 pub fn open_file(
     unit: DeviceUnit,
     path: &Path,
@@ -41,7 +41,7 @@ struct Output(File);
 
 impl Output {
     fn create(path: &Path) -> io::Result<Self> {
-        File::create(path).map(Self)
+        OpenOptions::new().write(true).create(true).truncate(false).open(path).map(Self)
     }
 }
 

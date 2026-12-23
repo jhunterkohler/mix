@@ -25,7 +25,6 @@
 
 use std::fmt;
 use std::io;
-use std::mem;
 use std::str::FromStr;
 
 use thiserror::Error;
@@ -190,6 +189,31 @@ impl DeviceUnit {
     /// Highest valid unit number ([`PaperTape`](DeviceUnit::PaperTape), unit 20).
     pub const MAX: Self = Self::PaperTape;
 
+    /// Every unit, in order of unit number.
+    pub const ALL: [Self; 21] = [
+        Self::Tape0,
+        Self::Tape1,
+        Self::Tape2,
+        Self::Tape3,
+        Self::Tape4,
+        Self::Tape5,
+        Self::Tape6,
+        Self::Tape7,
+        Self::Disk0,
+        Self::Disk1,
+        Self::Disk2,
+        Self::Disk3,
+        Self::Disk4,
+        Self::Disk5,
+        Self::Disk6,
+        Self::Disk7,
+        Self::CardReader,
+        Self::CardPunch,
+        Self::LinePrinter,
+        Self::Terminal,
+        Self::PaperTape,
+    ];
+
     pub const fn to_usize(self) -> usize {
         self as usize
     }
@@ -197,30 +221,14 @@ impl DeviceUnit {
     /// Converts a unit number to a [`DeviceUnit`], or `None` if `value` is greater than
     /// [`DeviceUnit::MAX`].
     pub const fn from_usize(value: usize) -> Option<Self> {
-        if value <= Self::MAX as usize {
-            // SAFETY: Just ensured `value` is a valid device unit.
-            Some(unsafe { Self::from_usize_unchecked(value) })
-        } else {
-            None
-        }
-    }
-
-    /// Converts a unit number to a [`DeviceUnit`] without checking validity.
-    ///
-    /// # Safety
-    ///
-    /// `value` must be at most [`DeviceUnit::MAX`] as a `usize`.
-    pub const unsafe fn from_usize_unchecked(value: usize) -> Self {
-        debug_assert!(value <= Self::MAX as usize);
-
-        // SAFETY: `value` being valid is a precondition.
-        unsafe { mem::transmute(value as u8) }
+        if value < Self::ALL.len() { Some(Self::ALL[value]) } else { None }
     }
 
     pub const fn to_byte(self) -> Byte {
-        // SAFETY: Every `DeviceUnit` discriminant is at most `DeviceUnit::MAX`, which fits in a
-        // 6-bit `Byte`.
-        unsafe { Byte::from_u8_unchecked(self as u8) }
+        match Byte::from_u8(self as u8) {
+            Some(byte) => byte,
+            None => panic!("every unit number fits in a byte"),
+        }
     }
 
     pub const fn from_byte(value: Byte) -> Option<Self> {
@@ -254,11 +262,7 @@ impl DeviceUnit {
     }
 
     pub fn iter() -> impl Iterator<Item = Self> {
-        (Self::MIN as u8..=Self::MAX as u8)
-            .into_iter()
-            // SAFETY: `x` is within `MIN..=MAX`, and every value in that range is a valid
-            // `DeviceUnit` discriminant.
-            .map(|x| unsafe { mem::transmute(x) })
+        Self::ALL.into_iter()
     }
 }
 
@@ -565,6 +569,15 @@ mod tests {
             "unknown unit `x`; expected 0-20, tape0-tape7, disk0-disk7, cards, punch, printer, \
              term or paper"
         );
+    }
+
+    #[test]
+    fn unit_numbers_round_trip() {
+        for n in 0..=20 {
+            assert_eq!(DeviceUnit::from_usize(n).unwrap().to_usize(), n);
+        }
+        assert_eq!(DeviceUnit::from_usize(21), None);
+        assert!(DeviceUnit::iter().eq(DeviceUnit::ALL));
     }
 
     #[test]

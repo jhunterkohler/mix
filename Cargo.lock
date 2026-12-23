@@ -624,6 +624,7 @@ dependencies = [
  "mixlib-macros",
  "rustc-hash",
  "siphasher",
+ "tempfile",
  "thiserror",
 ]
 
