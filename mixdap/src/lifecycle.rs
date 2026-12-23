@@ -12,7 +12,7 @@ use mixlib::emu::{Emulator, Timing};
 use serde_json::{Map, Value, json};
 
 use crate::protocol::{ClientSettings, Request, capabilities};
-use crate::session::Session;
+use crate::session::{Session, SourceFile};
 
 /// What the `launch` request asked for, beyond loading the program.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -133,6 +133,13 @@ impl<W: Write> Session<W> {
             Err(message) => return self.fail(&request, message),
         };
 
+        // A `.mix` file names the source it was assembled from.
+        let source_path = if load_is_mix(&launch.program) {
+            program.debug_info().source_path().map(Path::to_owned)
+        } else {
+            Some(launch.program.clone())
+        };
+        self.source = source_path.as_deref().map(SourceFile::new);
         self.debugger = Some(Debugger::new(emulator, program, source));
         self.options = launch.options;
         self.launch = Some(request);
@@ -204,7 +211,7 @@ impl<W: Write> Session<W> {
         };
 
         debugger.restart();
-        self.stop_running();
+        self.forget_stop();
         self.respond(request, Value::Null)?;
         self.begin()
     }
@@ -213,6 +220,7 @@ impl<W: Write> Session<W> {
     pub(crate) fn terminate(&mut self, request: &Request) -> io::Result<()> {
         self.flush()?;
         self.stop_running();
+        self.ended = true;
         self.respond(request, Value::Null)?;
         self.event("terminated", Value::Null)
     }
@@ -223,6 +231,11 @@ impl<W: Write> Session<W> {
         self.stop_running();
         self.respond(request, Value::Null)
     }
+}
+
+/// Whether `mixasm::load` takes the program at `path` to be a `.mix` file.
+fn load_is_mix(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| extension == "mix")
 }
 
 #[cfg(test)]

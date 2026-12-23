@@ -1,14 +1,21 @@
 //! A debug session: the program being debugged, and the messages about it.
 //!
 //! The requests are handled in modules by topic, each adding methods to [`Session`]:
-//! [`lifecycle`](crate::lifecycle) starts and ends the program.
+//! [`lifecycle`](crate::lifecycle) starts and ends the program,
+//! [`breakpoints`](crate::breakpoints) sets breakpoints, [`execution`](crate::execution) runs and
+//! stops it, and [`inspect`](crate::inspect) shows its state.
 
 use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 
-use mixlib::debug::{Debugger, Resume, Stop};
+use mixlib::debug::{BreakpointId, Debugger, Resume, Stop};
 use mixlib::dev::{InputQueue, SharedBuffer};
-use serde_json::{Value, json};
+use mixlib::emu::Fault;
+use mixlib::mem::MemoryAddress;
+use serde_json::{Map, Value, json};
 
+use crate::breakpoints::Breakpoints;
+use crate::inspect::Container;
 use crate::lifecycle::Options;
 use crate::protocol::{self, ClientSettings, Request, THREAD_ID};
 use crate::transport::write_message;
@@ -35,6 +42,38 @@ enum Run {
     Running,
 }
 
+/// The file the program was assembled from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceFile {
+    /// As the client named it, made absolute.
+    pub path: PathBuf,
+    /// With links and `.` and `..` resolved, to compare with the paths the client sends. The same
+    /// as `path` if it cannot be resolved.
+    pub canonical: PathBuf,
+}
+
+impl SourceFile {
+    pub fn new(path: &Path) -> Self {
+        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+        let canonical = path.canonicalize().unwrap_or_else(|_| path.clone());
+
+        Self { path, canonical }
+    }
+
+    /// Whether `path` names this file, however it is spelled.
+    pub fn is(&self, path: &Path) -> bool {
+        path.canonicalize().map_or_else(|_| path == self.path, |path| path == self.canonical)
+    }
+
+    /// The protocol's `Source` for the file.
+    pub fn to_json(&self) -> Value {
+        json!({
+            "name": self.path.file_name().map(|name| name.to_string_lossy()),
+            "path": self.path,
+        })
+    }
+}
+
 /// A debug session, writing its messages to `W`.
 pub struct Session<W: Write> {
     writer: W,
@@ -49,6 +88,18 @@ pub struct Session<W: Write> {
     pub(crate) output: SharedBuffer,
     /// The lines typed at the terminal, unless it was given a file.
     pub(crate) input: InputQueue,
+    /// The file the program was assembled from, if it is known.
+    pub(crate) source: Option<SourceFile>,
+    pub(crate) breakpoints: Breakpoints,
+    /// What each `variablesReference` refers to, less 1. They are given out afresh at each stop.
+    pub(crate) references: Vec<Container>,
+    /// The fault the program stopped at, which ends it when it is resumed.
+    pub(crate) fault: Option<Fault>,
+    /// Whether the program stopped to wait for a line typed at the terminal, which the next
+    /// expression evaluated in the debug console is.
+    pub(crate) awaiting_input: bool,
+    /// Whether the program has ended, and must be restarted to run again.
+    pub(crate) ended: bool,
     run: Run,
 }
 
@@ -63,6 +114,12 @@ impl<W: Write> Session<W> {
             launch: None,
             output: SharedBuffer::default(),
             input: InputQueue::default(),
+            source: None,
+            breakpoints: Breakpoints::default(),
+            references: Vec::new(),
+            fault: None,
+            awaiting_input: false,
+            ended: false,
             run: Run::Stopped,
         }
     }
@@ -89,10 +146,115 @@ impl<W: Write> Session<W> {
                 self.disconnect(&request)?;
                 return Ok(Flow::Exit);
             }
+
+            "setBreakpoints" => self.answer(&request, Self::set_breakpoints)?,
+            "breakpointLocations" => self.answer(&request, Self::breakpoint_locations)?,
+            "setFunctionBreakpoints" => self.answer(&request, Self::set_function_breakpoints)?,
+            "setInstructionBreakpoints" => {
+                self.answer(&request, Self::set_instruction_breakpoints)?;
+            }
+            "dataBreakpointInfo" => self.answer(&request, Self::data_breakpoint_info)?,
+            "setDataBreakpoints" => self.answer(&request, Self::set_data_breakpoints)?,
+            "setExceptionBreakpoints" => {
+                let body = self.set_exception_breakpoints(&request.arguments);
+                self.respond(&request, body)?;
+            }
+
+            "continue" => self.resume(&request, Resume::Continue)?,
+            "next" => self.resume(&request, Resume::Next)?,
+            "stepIn" => self.resume(&request, Resume::Step(1))?,
+            "stepOut" => self.resume(&request, Resume::Finish)?,
+            "pause" => self.pause(&request)?,
+            "gotoTargets" => self.answer(&request, Self::goto_targets)?,
+            "goto" => self.goto(&request)?,
+            "exceptionInfo" => self.answer(&request, Self::exception_info)?,
+
+            "threads" => {
+                let threads = json!({ "threads": [{ "id": THREAD_ID, "name": "MIX" }] });
+                self.respond(&request, threads)?;
+            }
+            "stackTrace" => self.answer(&request, Self::stack_trace)?,
+            "scopes" => self.answer(&request, Self::scopes)?,
+            "variables" => self.answer(&request, Self::variables)?,
+            "setVariable" => self.change(&request, Self::set_variable)?,
+            "setExpression" => self.change(&request, Self::set_expression)?,
+            "evaluate" => self.evaluate(&request)?,
+            "completions" => self.answer(&request, Self::completions)?,
+            "disassemble" => self.answer(&request, Self::disassemble)?,
+            "source" => self.answer(&request, Self::source)?,
+            "loadedSources" => {
+                let body = self.loaded_sources();
+                self.respond(&request, body)?;
+            }
+
             command => self.fail(&request, format!("mixdap does not support `{command}`"))?,
         }
 
         Ok(Flow::Continue)
+    }
+
+    /// Answers `request` with what `handler` makes of its arguments.
+    fn answer(
+        &mut self,
+        request: &Request,
+        handler: impl FnOnce(&mut Self, &Value) -> Result<Value, String>,
+    ) -> io::Result<()> {
+        match handler(self, &request.arguments) {
+            Ok(body) => self.respond(request, body),
+            Err(message) => self.fail(request, message),
+        }
+    }
+
+    /// Answers `request` as [`answer`](Self::answer) does, and if it succeeds, tells a client that
+    /// wants to know that the values shown have changed.
+    fn change(
+        &mut self,
+        request: &Request,
+        handler: impl FnOnce(&mut Self, &Value) -> Result<Value, String>,
+    ) -> io::Result<()> {
+        match handler(self, &request.arguments) {
+            Ok(body) => {
+                self.respond(request, body)?;
+                if self.client.invalidated {
+                    // A changed location moves the top frame too.
+                    self.event("invalidated", json!({ "areas": ["all"] }))?;
+                }
+                Ok(())
+            }
+            Err(message) => self.fail(request, message),
+        }
+    }
+
+    /// Returns the program's debugger, or why there is none.
+    pub(crate) fn debugger(&self) -> Result<&Debugger, String> {
+        self.debugger.as_ref().ok_or_else(|| "no program has been launched".to_owned())
+    }
+
+    /// Returns the program's debugger to change, or why there is none.
+    pub(crate) fn debugger_mut(&mut self) -> Result<&mut Debugger, String> {
+        self.debugger.as_mut().ok_or_else(|| "no program has been launched".to_owned())
+    }
+
+    /// The source file, if the program's lines are known to be its lines: not if it has changed
+    /// since a `.mix` file was assembled from it.
+    pub(crate) fn known_source(&self) -> Option<&SourceFile> {
+        self.source
+            .as_ref()
+            .filter(|_| self.debugger.as_ref().is_some_and(|debugger| debugger.source().is_some()))
+    }
+
+    /// The protocol's `Source`, line and instruction reference for an address, as far as they are
+    /// known.
+    pub(crate) fn place(&self, address: MemoryAddress) -> Map<String, Value> {
+        let mut place = Map::new();
+        place.insert("instructionReference".into(), hex(address).into());
+
+        let line = self.debugger.as_ref().and_then(|debugger| debugger.line_of(address));
+        if let (Some(line), Some(source)) = (line, self.known_source()) {
+            place.insert("source".into(), source.to_json());
+            place.insert("line".into(), self.client.line(line).into());
+        }
+        place
     }
 
     /// Sends a message, numbering it.
@@ -122,20 +284,54 @@ impl<W: Write> Session<W> {
         self.event("output", json!({ "category": category, "output": text }))
     }
 
-    /// Sends a `stopped` event.
+    /// Sends a `stopped` event, which makes the variable references given out before it stale.
     pub(crate) fn stopped(&mut self, reason: &str, description: Option<&str>) -> io::Result<()> {
+        self.stopped_by(reason, description, &[])
+    }
+
+    /// Sends a `stopped` event for the breakpoints that fired.
+    pub(crate) fn stopped_by(
+        &mut self,
+        reason: &str,
+        description: Option<&str>,
+        ids: &[BreakpointId],
+    ) -> io::Result<()> {
         let mut body =
             json!({ "reason": reason, "threadId": THREAD_ID, "allThreadsStopped": true });
 
         if let Some(description) = description {
             body["description"] = description.into();
         }
+        if !ids.is_empty() {
+            body["hitBreakpointIds"] = ids.iter().map(|id| id.0).collect();
+        }
+        self.references.clear();
         self.event("stopped", body)
     }
 
     /// Has the next slice resume the program as `mode` says.
     pub(crate) fn start(&mut self, mode: Resume) {
+        self.resuming();
         self.run = Run::Starting(mode);
+    }
+
+    /// Has the next slice carry on with what the program was doing when it stopped for input.
+    pub(crate) fn carry_on(&mut self) {
+        self.resuming();
+        self.run = Run::Running;
+    }
+
+    fn resuming(&mut self) {
+        self.references.clear();
+        self.awaiting_input = false;
+    }
+
+    /// Forgets how the last run of the program stopped, as loading it again does.
+    pub(crate) fn forget_stop(&mut self) {
+        self.resuming();
+        self.fault = None;
+        self.ended = false;
+        self.run = Run::Stopped;
     }
 
     /// Stops running without reporting a stop.
@@ -171,44 +367,6 @@ impl<W: Write> Session<W> {
         self.report(stop)
     }
 
-    /// Tells the client why the program stopped.
-    fn report(&mut self, stop: Stop) -> io::Result<()> {
-        match stop {
-            Stop::LimitReached => unreachable!("the program is still running"),
-            Stop::Halted => {
-                // `HLT` has flushed the devices.
-                self.drain_output()?;
-                self.event("exited", json!({ "exitCode": 0 }))?;
-                self.event("terminated", Value::Null)
-            }
-            Stop::Fault(fault) => {
-                self.flush()?;
-                self.stopped("exception", Some(&fault.kind.to_string()))
-            }
-            Stop::NeedsInput { .. } => {
-                self.drain_output()?;
-                self.stopped("pause", Some("waiting for terminal input"))
-            }
-            Stop::Breakpoint(_) => {
-                self.drain_output()?;
-                self.stopped("breakpoint", None)
-            }
-            Stop::Step => {
-                self.drain_output()?;
-                self.stopped("step", None)
-            }
-            Stop::ConditionError { id, error } => {
-                self.drain_output()?;
-                self.output("console", &format!("breakpoint {}: {error}\n", id.0))?;
-                self.stopped("breakpoint", None)
-            }
-            Stop::Unresolved(error) => {
-                self.output("console", &format!("{error}\n"))?;
-                self.stopped("step", None)
-            }
-        }
-    }
-
     /// Flushes the devices, so that nothing the program wrote is lost, and sends what the printer
     /// and terminal wrote.
     pub(crate) fn flush(&mut self) -> io::Result<()> {
@@ -221,12 +379,42 @@ impl<W: Write> Session<W> {
     }
 
     /// Sends what the printer and terminal have written since last time.
-    fn drain_output(&mut self) -> io::Result<()> {
+    pub(crate) fn drain_output(&mut self) -> io::Result<()> {
         let written = self.output.take();
 
         if written.is_empty() {
             return Ok(());
         }
         self.output("stdout", &String::from_utf8_lossy(&written))
+    }
+}
+
+/// Shows an address as the protocol's memory and instruction references do, as `0x0bb8`.
+pub fn hex(address: MemoryAddress) -> String {
+    format!("{:#06x}", address.to_usize())
+}
+
+/// Reads an address shown by [`hex`], or any other hexadecimal number with `0x`.
+pub fn parse_hex(text: &str) -> Option<i64> {
+    let digits = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X"))?;
+    i64::from_str_radix(digits, 16).ok().filter(|_| !digits.starts_with(['+', '-']))
+}
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hexadecimal_addresses() {
+        let address = MemoryAddress::from_usize(3000).unwrap();
+
+        assert_eq!(hex(address), "0x0bb8");
+        assert_eq!(hex(MemoryAddress::MIN), "0x0000");
+        assert_eq!(parse_hex("0x0bb8"), Some(3000));
+        assert_eq!(parse_hex("0XBB8"), Some(3000));
+        for bad in ["bb8", "0x", "0x-1", "0x+1", "0xg"] {
+            assert_eq!(parse_hex(bad), None, "{bad}");
+        }
     }
 }

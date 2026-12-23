@@ -3,8 +3,9 @@
 #![allow(dead_code)]
 
 use std::collections::VecDeque;
+use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
@@ -18,6 +19,13 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 /// The path of an example program.
 pub fn example(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../examples").join(name)
+}
+
+/// Writes a program called `name` into `dir`, returning its path.
+pub fn program(dir: &Path, name: &str, text: &str) -> PathBuf {
+    let path = dir.join(name);
+    fs::write(&path, text).expect("write the program");
+    path
 }
 
 pub struct Client {
@@ -94,14 +102,90 @@ impl Client {
     /// Initializes, launches with `arguments`, waits for `initialized` and finishes
     /// configuration. Returns the launch response.
     pub fn launched(arguments: Value) -> (Self, Value) {
-        let mut client = Self::initialized();
+        Self::configured(Self::initialized(), arguments, |_| {})
+    }
+
+    /// Launches with `arguments`, waits for `initialized`, has `configure` send the configuration
+    /// requests and finishes configuration. Returns the launch response.
+    pub fn configured(
+        mut client: Self,
+        arguments: Value,
+        configure: impl FnOnce(&mut Self),
+    ) -> (Self, Value) {
         let launch = client.send("launch", arguments);
         client.event("initialized");
+        configure(&mut client);
         let done = client.request("configurationDone", json!({}));
         assert_eq!(done["success"], true, "{done}");
         let response = client.response(launch);
 
         (client, response)
+    }
+
+    /// Launches `program` stopped at its entry, and waits for that stop.
+    pub fn at_entry(program: &Path) -> Self {
+        let (mut client, response) =
+            Self::launched(json!({ "program": program, "stopOnEntry": true }));
+        assert_eq!(response["success"], true, "{response}");
+        assert_eq!(client.event("stopped")["reason"], "entry");
+        client
+    }
+
+    /// Sends a request that must succeed, returning the body of its response.
+    pub fn ok(&mut self, command: &str, arguments: Value) -> Value {
+        let response = self.request(command, arguments);
+        assert_eq!(response["success"], true, "{command}: {response}");
+        response.get("body").cloned().unwrap_or(Value::Null)
+    }
+
+    /// Sends a request that must fail, returning its message.
+    pub fn error(&mut self, command: &str, arguments: Value) -> String {
+        let response = self.request(command, arguments);
+        assert_eq!(response["success"], false, "{command}: {response}");
+        assert_eq!(response["body"]["error"]["format"], response["message"], "{response}");
+        response["message"].as_str().expect("a failure says why").to_owned()
+    }
+
+    /// Waits for a `stopped` event, returning its body.
+    pub fn stopped(&mut self) -> Value {
+        self.event("stopped")
+    }
+
+    /// The frames of the stack trace, innermost first.
+    pub fn frames(&mut self) -> Vec<Value> {
+        let body = self.ok("stackTrace", json!({ "threadId": 1 }));
+        body["stackFrames"].as_array().expect("frames").clone()
+    }
+
+    /// The line of the top frame.
+    pub fn line(&mut self) -> Value {
+        self.frames()[0]["line"].clone()
+    }
+
+    /// The `variablesReference` of the scope called `name`.
+    pub fn scope(&mut self, name: &str) -> i64 {
+        let body = self.ok("scopes", json!({ "frameId": 0 }));
+        let scopes = body["scopes"].as_array().expect("scopes");
+        let scope = scopes.iter().find(|scope| scope["name"] == name).expect("the scope");
+        scope["variablesReference"].as_i64().expect("a reference")
+    }
+
+    /// The variables of a container.
+    pub fn variables(&mut self, reference: i64) -> Vec<Value> {
+        let body = self.ok("variables", json!({ "variablesReference": reference }));
+        body["variables"].as_array().expect("variables").clone()
+    }
+
+    /// The variable called `name` in a container.
+    pub fn variable(&mut self, reference: i64, name: &str) -> Value {
+        let variables = self.variables(reference);
+        let found = variables.iter().find(|variable| variable["name"] == name);
+        found.unwrap_or_else(|| panic!("no {name} in {variables:#?}")).clone()
+    }
+
+    /// Evaluates `expression` in a context, returning the result.
+    pub fn evaluate(&mut self, expression: &str, context: &str) -> Value {
+        self.ok("evaluate", json!({ "expression": expression, "context": context }))
     }
 
     /// Sends a request, returning its `seq`.
@@ -241,3 +325,40 @@ fn read(reader: &mut impl BufRead) -> Result<Option<Value>, String> {
     reader.read_exact(&mut body).map_err(|error| error.to_string())?;
     serde_json::from_slice(&body).map(Some).map_err(|error| error.to_string())
 }
+
+/// A subroutine called twice. `SUB` is 3000 on line 3, `START` 3003 on line 6, and the calls are
+/// on lines 7 and 8.
+pub const SUBROUTINE: &str = "\
+* A SUBROUTINE
+          ORIG 3000
+SUB       STJ  9F
+          INCA 1
+9H        JMP  *
+START     ENTA 0
+          JMP  SUB
+          JMP  SUB
+          HLT
+          END  START
+";
+
+/// Stores 5 and then 7 in `X`, which is 3005 on line 7. `START` is 3000 on line 2.
+pub const STORES: &str = "          ORIG 3000
+START     ENTA 5
+          STA  X
+          ENTA 7
+          STA  X
+          HLT
+X         CON  0
+          END  START
+";
+
+/// Reads a line from the terminal and writes it back.
+pub const ECHO: &str = "\
+START     IN   BUF(19)
+          JBUS *(19)
+          OUT  BUF(19)
+          JBUS *(19)
+          HLT
+BUF       ORIG *+14
+          END  START
+";

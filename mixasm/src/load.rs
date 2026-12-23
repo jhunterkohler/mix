@@ -43,30 +43,48 @@ pub struct Load {
 /// Loads the program at `path`, with its source if there is one.
 ///
 /// A `.mix` file is decoded, and its source is read if the file it was assembled from still holds
-/// it. Anything else is assembled as MIXAL.
+/// it; if that file has changed or cannot be read, a warning says so. Anything else is assembled
+/// as MIXAL.
 pub fn program(path: &Path, renderer: &Renderer) -> Load {
-    if path.extension().is_some_and(|extension| extension == "mix") {
-        Load { result: decode(path), diagnostics: Vec::new() }
+    let mut diagnostics = Vec::new();
+    let result = if path.extension().is_some_and(|extension| extension == "mix") {
+        decode(path, renderer, &mut diagnostics)
     } else {
-        let mut diagnostics = Vec::new();
-        let result = assemble_file(path, renderer, &mut diagnostics);
+        assemble_file(path, renderer, &mut diagnostics)
+    };
 
-        Load { result, diagnostics }
-    }
+    Load { result, diagnostics }
 }
 
-fn decode(path: &Path) -> anyhow::Result<(Program, Option<String>)> {
+fn decode(
+    path: &Path,
+    renderer: &Renderer,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> anyhow::Result<(Program, Option<String>)> {
     let file = File::open(path)
         .with_context(|| format!("failed to read program file '{}'", path.display()))?;
     let program = Program::decode(BufReader::new(file))
         .with_context(|| format!("failed to load program file '{}'", path.display()))?;
-    let source = program
-        .debug_info()
-        .source_path()
-        .and_then(|source_path| fs::read_to_string(source_path).ok())
-        .filter(|source| program.matches_source(source));
+    let Some(source_path) = program.debug_info().source_path() else {
+        return Ok((program, None));
+    };
 
-    Ok((program, source))
+    let problem = match fs::read_to_string(source_path) {
+        Ok(source) if program.matches_source(&source) => return Ok((program, Some(source))),
+        Ok(_) => "has changed since",
+        Err(_) => "cannot be read; it is the file",
+    };
+    let warning = format!(
+        "'{}' {problem} '{}' was assembled from it, so line numbers may not match it",
+        source_path.display(),
+        path.display(),
+    );
+    diagnostics.push(Diagnostic {
+        text: renderer.render(Level::Warning.title(&warning)).to_string(),
+        position: None,
+    });
+
+    Ok((program, None))
 }
 
 fn assemble_file(
@@ -177,6 +195,37 @@ mod tests {
         assert_eq!(position("abc", &labelled(&[])), None);
         assert_eq!(position("abc", &labelled(&[(0, false)])), None);
         assert_eq!(position("abc", &labelled(&[(10, true)])), None);
+    }
+
+    #[test]
+    fn a_changed_source_is_a_warning() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let source_path = dir.path().join("p.mixal");
+        let mix = dir.path().join("p.mix");
+        let source = " HLT\n END 0\n";
+        fs::write(&source_path, source).unwrap();
+        let ast = source.parse::<Ast>().unwrap();
+        let mut program = assemble(&ast, source, Some(source_path.clone())).result.unwrap();
+        program.encode(File::create(&mix).unwrap()).unwrap();
+
+        let load = program_at(&mix);
+        assert!(load.diagnostics.is_empty(), "{:?}", load.diagnostics);
+        assert_eq!(load.result.unwrap().1.as_deref(), Some(source));
+
+        fs::write(&source_path, "* NEW\n HLT\n END 0\n").unwrap();
+        let load = program_at(&mix);
+        assert_eq!(load.result.unwrap().1, None);
+        let text = &load.diagnostics[0].text;
+        assert!(text.starts_with("warning: '"), "{text}");
+        assert!(text.contains("p.mixal' has changed since"), "{text}");
+
+        fs::remove_file(&source_path).unwrap();
+        let load = program_at(&mix);
+        assert!(load.diagnostics[0].text.contains("cannot be read"), "{:?}", load.diagnostics);
+    }
+
+    fn program_at(path: &Path) -> Load {
+        program(path, &Renderer::plain())
     }
 
     #[test]

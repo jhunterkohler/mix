@@ -16,6 +16,9 @@ use crate::protocol::Request;
 use crate::session::{Flow, Session};
 use crate::transport::read_message;
 
+mod breakpoints;
+mod execution;
+mod inspect;
 mod lifecycle;
 mod protocol;
 mod session;
