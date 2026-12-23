@@ -108,6 +108,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "too slow, at about 26 MB of disk")]
     fn a_disk_holds_65536_blocks() {
         let mut disk = Disk::new(Cursor::new(Vec::new()));
         let mut block = word_range(0, 100);
