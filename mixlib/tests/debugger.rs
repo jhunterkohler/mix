@@ -456,6 +456,28 @@ fn reload_resolves_the_breakpoints_again() {
 }
 
 #[test]
+fn a_stop_marked_at_the_entry_does_not_fire_its_breakpoints() {
+    let mut debugger = debugger(LOOP);
+    let id = add(&mut debugger, "4");
+
+    debugger.mark_stopped();
+    assert_eq!(resume(&mut debugger), Stop::Halted);
+    assert_eq!(hits(&debugger, id), 0);
+}
+
+#[test]
+fn a_stop_marked_after_moving_does_not_fire_the_breakpoints_there() {
+    let mut debugger = debugger(LOOP);
+    let id = add(&mut debugger, "5");
+    debugger.emulator_mut().machine_mut().set_location(address(3001).into());
+
+    debugger.mark_stopped();
+    // Not at once, but when the loop comes back.
+    assert_eq!(fired(resume(&mut debugger)), [id]);
+    assert_eq!(ri1(&debugger), 1);
+}
+
+#[test]
 fn a_rewritten_word_still_breaks() {
     let mut debugger =
         debugger(" ORIG 3000\nSTART JMP SUB\n HLT\nSUB STJ EXIT\n NOP\nEXIT JMP *\n END START\n");

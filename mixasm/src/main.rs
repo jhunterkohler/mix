@@ -3,6 +3,7 @@
 use anyhow::{self, Context};
 use clap::Parser;
 use human_panic::setup_panic;
+use mixasm::load::could_not_finish;
 use mixlib::asm::{Program, assemble};
 use mixlib::ast::Ast;
 
@@ -16,12 +17,6 @@ use crate::summary::Summary;
 mod cli;
 mod config;
 mod summary;
-
-fn could_not_finish(count: usize) -> anyhow::Error {
-    let noun = if count == 1 { "error" } else { "errors" };
-
-    anyhow::anyhow!("Could not finish assembly due to {count} {noun} above.")
-}
 
 fn do_parse(config: &Config) -> anyhow::Result<Ast> {
     Ast::from_str(&config.source).map_err(|errors| {
@@ -56,7 +51,7 @@ fn do_assemble(config: &Config, ast: &Ast) -> anyhow::Result<Program> {
     if config.deny_warnings && count > 0 {
         let noun = if count == 1 { "warning" } else { "warnings" };
 
-        anyhow::bail!("Could not finish assembly due to {count} {noun} above (--deny-warnings).");
+        anyhow::bail!("could not finish assembly due to {count} {noun} above (--deny-warnings)");
     }
 
     Ok(program)

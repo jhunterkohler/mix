@@ -200,6 +200,9 @@ impl<W: Write> Session<W> {
     /// Stops at the entry point or runs, as `launch` asked.
     fn begin(&mut self) -> io::Result<()> {
         if self.options.stop_on_entry && !self.options.no_debug {
+            if let Some(debugger) = self.debugger.as_mut() {
+                debugger.mark_stopped();
+            }
             self.stopped("entry", None)
         } else {
             self.start(Resume::Continue);

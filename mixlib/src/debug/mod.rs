@@ -215,6 +215,15 @@ impl Debugger {
         removed
     }
 
+    /// Has the program stopped where it is, as far as breakpoints go: the code breakpoints of the
+    /// next instruction do not fire before it is executed, as after a stop at them.
+    ///
+    /// For a stop that the caller makes itself, such as at the entry point or after moving the
+    /// location, so that resuming does not stop there again at once.
+    pub fn mark_stopped(&mut self) {
+        self.stopped = self.current_address().map(|address| (address, self.emulator.clock()));
+    }
+
     /// Returns the emulator running the program.
     pub fn emulator(&self) -> &Emulator {
         &self.emulator

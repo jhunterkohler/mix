@@ -2,9 +2,10 @@
     "version": "0.2.0",
     "configurations": [
         {
-            // Runs the extension against the debug build of mixls and opens the
-            // top-level examples folder, which has valid and deliberately
-            // broken programs to try each language feature on.
+            // Runs the extension against the debug builds of mixls and mixdap
+            // and opens the top-level examples folder, which has valid and
+            // deliberately broken programs to try each language and debugging
+            // feature on.
             "name": "Extension (debug)",
             "type": "extensionHost",
             "request": "launch",
@@ -14,11 +15,11 @@
                 "${workspaceFolder}/examples"
             ],
             "outFiles": ["${workspaceFolder}/editors/vscode/out/**/*.js"],
-            "preLaunchTask": "build extension and server"
+            "preLaunchTask": "build extension and servers"
         },
         {
-            // The same, with the server built in release mode and bundled into
-            // the extension as it is when packaged.
+            // The same, with mixls and mixdap built in release mode and bundled
+            // into the extension as they are when packaged.
             "name": "Extension (release)",
             "type": "extensionHost",
             "request": "launch",
@@ -29,7 +30,7 @@
             ],
             "outFiles": ["${workspaceFolder}/editors/vscode/out/**/*.js"],
             "env": { "MIXLS_USE_BUNDLED": "1" },
-            "preLaunchTask": "bundle release server"
+            "preLaunchTask": "bundle release servers"
         },
         {
             // Debugs the integration tests in `editors/vscode/src/test`.
@@ -45,7 +46,7 @@
                 "${workspaceFolder}/examples"
             ],
             "outFiles": ["${workspaceFolder}/editors/vscode/out/**/*.js"],
-            "preLaunchTask": "build extension and server"
+            "preLaunchTask": "build extension and servers"
         }
     ]
 }

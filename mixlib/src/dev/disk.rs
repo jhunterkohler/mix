@@ -10,9 +10,10 @@ use crate::num::{Short, Word};
 /// Number of blocks a disk or drum holds.
 const DISK_BLOCKS: u32 = 65536;
 
-/// A disk or drum unit, whose blocks are numbered by rX. The sign of rX is ignored.
+/// A disk or drum unit, whose blocks are numbered by rX.
 ///
-/// The blocks are numbered from 0 through 65535, and any other number is an error.
+/// The blocks are numbered from 0 through 65535, and any other number is an error, as is a
+/// negative one; -0 is block 0.
 /// A block that has never been written reads as zeros. The only `IOC` is M = 0, which positions the
 /// unit at block rX.
 #[derive(Debug)]
@@ -27,9 +28,10 @@ impl<S: Read + Write + Seek> Disk<S> {
     }
 
     fn seek_block(&mut self, number: Word) -> Result<(), DeviceError> {
+        let negative = number.is_negative();
         let number = number.magnitude();
 
-        if number >= DISK_BLOCKS {
+        if negative || number >= DISK_BLOCKS {
             return Err(DeviceError("disk block out of range".into()));
         }
 
@@ -110,12 +112,14 @@ mod tests {
         let mut disk = Disk::new(Cursor::new(Vec::new()));
         let mut block = word_range(0, 100);
 
-        for number in [65535, -65535] {
-            disk.output(block_number(number), &block).unwrap();
-            disk.input(block_number(number), &mut block).unwrap();
-            disk.control(Short::POS_ZERO, block_number(number)).unwrap();
+        for number in [block_number(65535), Word::NEG_ZERO] {
+            disk.output(number, &block).unwrap();
+            disk.input(number, &mut block).unwrap();
+            disk.control(Short::POS_ZERO, number).unwrap();
         }
         assert_eq!(block, word_range(0, 100));
+        // -0 is block 0.
+        assert_eq!(disk.inner.position(), 0);
     }
 
     #[test]
@@ -124,7 +128,9 @@ mod tests {
         let mut block = word_range(0, 100);
         let message = "disk block out of range";
 
-        for number in [block_number(65536), block_number(-65536), Word::MAX, Word::MIN] {
+        for number in
+            [block_number(65536), block_number(-1), block_number(-65535), Word::MAX, Word::MIN]
+        {
             let error = disk.output(number, &block).unwrap_err();
             assert_eq!(error.to_string(), message);
             let error = disk.input(number, &mut block).unwrap_err();

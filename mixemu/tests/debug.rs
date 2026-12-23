@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 
 use assert_cmd::Command;
 use assert_cmd::assert::Assert;
+use mixlib::asm::assemble;
+use mixlib::ast::Ast;
 use tempfile::TempDir;
 
 /// Counts to three in X. Line 6, at 3002, stores rI1 in X.
@@ -378,6 +380,54 @@ fn set_and_jump_change_the_run() {
 }
 
 #[test]
+fn continuing_from_a_jump_runs_the_instruction_there() {
+    let ws = Workspace::new();
+    let assert = ws.batch(LOOP, "b 5\njump 5\nc\np rI1\n");
+
+    assert_output(
+        &assert,
+        &[
+            "Breakpoint 1 at 3001: line 5",
+            "line 5 (3001): 1H       INC1 1",
+            // Not at once, but when the loop comes back.
+            "Breakpoint 1, line 5 (3001): 1H       INC1 1",
+            "$ rI1 = 1",
+        ],
+    );
+    assert.success();
+}
+
+#[test]
+fn lines_are_refused_when_a_mix_file_has_a_changed_source() {
+    let ws = Workspace::new();
+    ws.write("program.mixal", LOOP);
+    let ast: Ast = LOOP.parse().unwrap();
+    let mut program = assemble(&ast, LOOP, Some(ws.path("program.mixal"))).result.unwrap();
+    program.encode(fs::File::create(ws.path("program.mix")).unwrap()).unwrap();
+    ws.write("program.mixal", &format!("* EDITED\n{LOOP}"));
+
+    let script = "b 6\ntbreak 6\nuntil 6\njump 6\nb START\nb *3002\nr\n";
+    let assert = ws.command().args(["--batch", "program.mix"]).write_stdin(script).assert();
+
+    assert_output(
+        &assert,
+        &[
+            "Breakpoint 1 at 3000: line 4",
+            "Breakpoint 2 at 3002: line 6",
+            "Breakpoint 1, line 4 (3000): ENT1 0",
+        ],
+    );
+    let refusal = format!(
+        "error: line numbers cannot be used, as '{}' has changed since the program was \
+         assembled from it or cannot be read; use a label or an address",
+        ws.path("program.mixal").display()
+    );
+    let stderr = stderr(&assert);
+    assert_eq!(stderr.matches(&refusal).count(), 4, "{stderr}");
+    assert.failure();
+}
+
+#[test]
 fn x_and_disassemble() {
     let ws = Workspace::new();
     let script = "x X\nx/d 3000 2\nx/i START+2\ndisassemble 3000 3\ns\ndisassemble\n";
@@ -719,46 +769,33 @@ fn the_instruction_limit_stops_each_command() {
 #[cfg(unix)]
 #[test]
 fn ctrl_c_interrupts_the_program() {
-    use std::io::Write;
-    use std::process::Stdio;
-    use std::thread::sleep;
-    use std::time::{Duration, Instant};
-
     let ws = Workspace::new();
     ws.write("program.mixal", FOREVER);
+    let mut mixemu = Interactive::spawn(&ws, "program.mixal");
+    mixemu.send("c\np loc\n");
+    // Printed once the program runs, after the handler is set.
+    mixemu.wait_for("HELLO");
 
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_mixemu"))
-        .current_dir(ws.dir.path())
-        .args(["debug", "--batch", "program.mixal"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child.stdin.take().unwrap().write_all(b"c\np loc\n").unwrap();
-
-    sleep(Duration::from_secs(1));
-    let kill = std::process::Command::new("kill")
-        .args(["-INT", &child.id().to_string()])
-        .status()
-        .unwrap();
-    assert!(kill.success());
-
-    let start = Instant::now();
-    while child.try_wait().unwrap().is_none() {
-        if start.elapsed() > Duration::from_secs(10) {
-            child.kill().unwrap();
-            panic!("Ctrl-C did not stop the program");
+    // Sent again every half second, in case one is lost.
+    let mut waited = 0;
+    let (stdout, stderr, status) = mixemu.finish(|pid| {
+        if waited % 10 == 0 {
+            let kill = std::process::Command::new("kill")
+                .args(["-INT", &pid.to_string()])
+                .status()
+                .unwrap();
+            assert!(kill.success());
         }
-        sleep(Duration::from_millis(50));
-    }
-    let output = child.wait_with_output().unwrap();
+        waited += 1;
+    });
+
     let hello = format!("HELLO{}", " ".repeat(115));
     assert_eq!(
-        String::from_utf8(output.stdout).unwrap(),
+        stdout,
         lines(&[&hello, "Interrupted.", "line 3 (3001): LOOP     JMP  LOOP", "$ loc = 3001"]),
+        "stderr: {stderr}"
     );
-    assert!(output.status.success());
+    assert!(status.success(), "{status:?}");
 }
 
 /// Puts 1 in rA, then adds 1. `MID` is on line 4, at 3001.

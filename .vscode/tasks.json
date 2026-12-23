@@ -2,7 +2,7 @@
     "version": "2.0.0",
     "tasks": [
         {
-            "label": "build mixls",
+            "label": "build mixls and mixdap",
             "type": "shell",
             "command": "cargo build --package mixls --package mixdap",
             "group": "build",
@@ -17,7 +17,7 @@
             "problemMatcher": "$tsc"
         },
         {
-            "label": "bundle release server",
+            "label": "bundle release servers",
             "type": "npm",
             "script": "bundle-server",
             "path": "editors/vscode",
@@ -25,8 +25,8 @@
             "problemMatcher": "$rustc"
         },
         {
-            "label": "build extension and server",
-            "dependsOn": ["build mixls", "compile extension"],
+            "label": "build extension and servers",
+            "dependsOn": ["build mixls and mixdap", "compile extension"],
             "dependsOrder": "parallel",
             "group": { "kind": "build", "isDefault": true }
         }

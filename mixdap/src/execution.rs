@@ -96,6 +96,8 @@ impl<W: Write> Session<W> {
         };
 
         debugger.emulator_mut().machine_mut().set_location(address.into());
+        // Continuing from there runs the instruction rather than stopping at its breakpoints.
+        debugger.mark_stopped();
         // The program is somewhere else now, not at a fault or waiting for input there.
         self.forget_stop();
         self.respond(request, Value::Null)?;

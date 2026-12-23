@@ -151,7 +151,7 @@ fn parse_error_is_reported_with_location() {
     assert!(stderr.contains("error: symbol `ABCDEFGHIJK` is too long"), "{stderr}");
     assert!(stderr.contains("bad.mixal:2:"), "{stderr}");
     assert!(stderr.contains("11 characters, at most 10 allowed"), "{stderr}");
-    assert!(stderr.contains("Could not finish assembly"), "{stderr}");
+    assert!(stderr.contains("could not finish assembly due to 1 error above"), "{stderr}");
     assert!(!ws.exists("bad.mix"));
 }
 
@@ -372,7 +372,10 @@ fn denied_warnings_fail_without_writing_the_program() {
     let stderr = stderr_of(ws.mixasm().args(["--deny-warnings", "warn.mixal"]));
 
     assert!(stderr.contains("warning: symbol `VALEU` is never defined"), "{stderr}");
-    assert!(stderr.contains("1 warning above"), "{stderr}");
+    assert!(
+        stderr.contains("could not finish assembly due to 1 warning above (--deny-warnings)"),
+        "{stderr}"
+    );
     assert!(!ws.exists("warn.mix"));
 }
 

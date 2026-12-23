@@ -78,13 +78,12 @@ fn unverified_and_moved_lines() {
         set_lines(&mut client, &example("bad-parse.mixal"), &json!([])),
         Vec::<Value>::new()
     );
-    for (id, line) in ids.iter().zip([8, 16]) {
-        client.ok("continue", json!({ "threadId": 1 }));
-        let stopped = client.stopped();
-        assert_eq!(stopped["reason"], "breakpoint", "{stopped}");
-        assert_eq!(stopped["hitBreakpointIds"], json!([id]), "{stopped}");
-        assert_eq!(client.line(), line);
-    }
+    // The program is stopped at the entry, on line 8, so it goes on to line 16.
+    client.ok("continue", json!({ "threadId": 1 }));
+    let stopped = client.stopped();
+    assert_eq!(stopped["reason"], "breakpoint", "{stopped}");
+    assert_eq!(stopped["hitBreakpointIds"], json!([ids[1]]), "{stopped}");
+    assert_eq!(client.line(), 16);
 
     let locations = client.ok(
         "breakpointLocations",

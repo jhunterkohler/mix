@@ -277,7 +277,10 @@ impl Session {
                 }
             }
             Command::Finish => self.go(Resume::Finish, reader)?,
-            Command::Until(location) => self.go(Resume::Until(location), reader)?,
+            Command::Until(location) => {
+                self.lines_known(&location)?;
+                self.go(Resume::Until(location), reader)?;
+            }
             Command::Break { location, condition, temporary } => {
                 let kind = if temporary { Kind::Temporary } else { Kind::Breakpoint };
                 let options = Options { condition, temporary, ..Options::default() };
@@ -337,8 +340,10 @@ impl Session {
             Command::Backtrace => print_lines(show::backtrace(&self.debugger)),
             Command::Info(info) => self.info(info),
             Command::Jump(location) => {
+                self.lines_known(&location)?;
                 let resolved = self.debugger.resolve(&location).map_err(|e| e.to_string())?;
                 self.debugger.emulator_mut().machine_mut().set_location(resolved.address.into());
+                self.debugger.mark_stopped();
                 self.list_next = None;
                 println!("{}", show::here(&self.debugger));
             }
@@ -578,7 +583,27 @@ impl Session {
     }
 
     fn add_code(&mut self, location: Location, options: Options, kind: Kind) -> Result<(), String> {
+        self.lines_known(&location)?;
         self.add(BreakpointSpec::Code(location), options, kind)
+    }
+
+    /// Refuses a line if the program's line numbers may not be those of its source file: if it
+    /// was loaded from a `.mix` file whose source has changed since, or cannot be read.
+    fn lines_known(&self, location: &Location) -> Result<(), String> {
+        let source_path = self.debugger.program().debug_info().source_path();
+
+        match source_path {
+            Some(path)
+                if matches!(location, Location::Line(_)) && self.debugger.source().is_none() =>
+            {
+                Err(format!(
+                    "line numbers cannot be used, as '{}' has changed since the program was \
+                     assembled from it or cannot be read; use a label or an address",
+                    path.display()
+                ))
+            }
+            _ => Ok(()),
+        }
     }
 
     fn watch(&mut self, target: &Target, on: Access) -> Result<(), String> {

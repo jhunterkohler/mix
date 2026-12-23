@@ -69,16 +69,18 @@ fn decode(
         return Ok((program, None));
     };
 
-    let problem = match fs::read_to_string(source_path) {
+    let (source_name, mix_name) = (source_path.display(), path.display());
+    let warning = match fs::read_to_string(source_path) {
         Ok(source) if program.matches_source(&source) => return Ok((program, Some(source))),
-        Ok(_) => "has changed since",
-        Err(_) => "cannot be read; it is the file",
+        Ok(_) => format!(
+            "'{source_name}' has changed since '{mix_name}' was assembled from it, so the line \
+             numbers in '{mix_name}' may not match the file"
+        ),
+        Err(_) => format!(
+            "'{source_name}', which '{mix_name}' was assembled from, cannot be read, so its \
+             source cannot be shown"
+        ),
     };
-    let warning = format!(
-        "'{}' {problem} '{}' was assembled from it, so line numbers may not match it",
-        source_path.display(),
-        path.display(),
-    );
     diagnostics.push(Diagnostic {
         text: renderer.render(Level::Warning.title(&warning)).to_string(),
         position: None,
@@ -145,7 +147,8 @@ fn position(source: &str, explanation: &Explanation) -> Option<Position> {
     })
 }
 
-fn could_not_finish(count: usize) -> anyhow::Error {
+/// The error that assembly stops with after reporting `count` errors.
+pub fn could_not_finish(count: usize) -> anyhow::Error {
     let noun = if count == 1 { "error" } else { "errors" };
 
     anyhow!("could not finish assembly due to {count} {noun} above")
@@ -216,12 +219,26 @@ mod tests {
         let load = program_at(&mix);
         assert_eq!(load.result.unwrap().1, None);
         let text = &load.diagnostics[0].text;
-        assert!(text.starts_with("warning: '"), "{text}");
-        assert!(text.contains("p.mixal' has changed since"), "{text}");
+        let source_name = source_path.display();
+        let mix_name = mix.display();
+        assert_eq!(
+            text,
+            &format!(
+                "warning: '{source_name}' has changed since '{mix_name}' was assembled from it, \
+                 so the line numbers in '{mix_name}' may not match the file"
+            )
+        );
 
         fs::remove_file(&source_path).unwrap();
         let load = program_at(&mix);
-        assert!(load.diagnostics[0].text.contains("cannot be read"), "{:?}", load.diagnostics);
+        assert_eq!(load.result.unwrap().1, None);
+        assert_eq!(
+            load.diagnostics[0].text,
+            format!(
+                "warning: '{source_name}', which '{mix_name}' was assembled from, cannot be read, \
+                 so its source cannot be shown"
+            )
+        );
     }
 
     fn program_at(path: &Path) -> Load {
