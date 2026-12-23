@@ -43,7 +43,16 @@ pub struct Client {
 impl Client {
     /// Starts the adapter.
     pub fn spawn() -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_mixdap"))
+        Self::spawn_in(None)
+    }
+
+    /// Starts the adapter with `dir` as its working directory, if it is given.
+    pub fn spawn_in(dir: Option<&Path>) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_mixdap"));
+        if let Some(dir) = dir {
+            command.current_dir(dir);
+        }
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -77,7 +86,12 @@ impl Client {
 
     /// Starts the adapter and initializes it with `arguments` added to the usual ones.
     pub fn initialized_with(arguments: Value) -> Self {
-        let mut client = Self::spawn();
+        Self::initialized_in(None, arguments)
+    }
+
+    /// Like [`initialized_with`](Self::initialized_with), with a working directory.
+    pub fn initialized_in(dir: Option<&Path>, arguments: Value) -> Self {
+        let mut client = Self::spawn_in(dir);
         let mut all = json!({
             "clientID": "test",
             "adapterID": "mixal",
@@ -203,6 +217,13 @@ impl Client {
         let stdin = self.stdin.as_mut().expect("stdin is open");
         write!(stdin, "Content-Length: {}\r\n\r\n", body.len()).expect("write header");
         stdin.write_all(body).expect("write body");
+        stdin.flush().expect("flush");
+    }
+
+    /// Writes `bytes` to the adapter as they are.
+    pub fn write_bytes(&mut self, bytes: &[u8]) {
+        let stdin = self.stdin.as_mut().expect("stdin is open");
+        stdin.write_all(bytes).expect("write");
         stdin.flush().expect("flush");
     }
 

@@ -135,6 +135,7 @@ impl<W: Write> Session<W> {
         self.options = launch.options;
         self.launched = Some(launch);
         self.launch = Some(request);
+        self.warn_of_restart_failures()?;
         self.event("initialized", Value::Null)
     }
 
@@ -156,12 +157,30 @@ impl<W: Write> Session<W> {
         if let Some(position) = diagnostic.position {
             body["source"] = json!({
                 "name": path.file_name().map(|name| name.to_string_lossy()),
-                "path": path,
+                "path": std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()),
             });
             body["line"] = self.client.line(position.line).into();
             body["column"] = self.client.column(position.column).into();
         }
         self.event("output", body)
+    }
+
+    /// Tells the debug console of each device that could not be restarted when the program was
+    /// loaded.
+    fn warn_of_restart_failures(&mut self) -> io::Result<()> {
+        let Some(debugger) = self.debugger.as_ref() else {
+            return Ok(());
+        };
+        let warnings: Vec<String> = debugger
+            .emulator()
+            .restart_failures()
+            .map(|(unit, error)| format!("warning: unit {}: {error}\n", unit.to_usize()))
+            .collect();
+
+        for warning in warnings {
+            self.output("console", &warning)?;
+        }
+        Ok(())
     }
 
     /// Makes an emulator with the devices and timing `launch` asks for.
@@ -233,7 +252,8 @@ impl<W: Write> Session<W> {
             Ok(loaded) => loaded,
             Err(message) => return self.fail(request, message),
         };
-        // Nothing the program wrote is lost, and its files are closed before they are opened again.
+        // Nothing the program wrote is lost. The old devices close when the old debugger is
+        // replaced, after the new files are opened.
         self.flush()?;
         let emulator = match self.emulator(&launch) {
             Ok(emulator) => emulator,
@@ -245,6 +265,7 @@ impl<W: Write> Session<W> {
         self.options = launch.options;
         self.launched = Some(launch);
         self.forget_stop();
+        self.warn_of_restart_failures()?;
         self.set_again()?;
         self.respond(request, Value::Null)?;
         self.begin()

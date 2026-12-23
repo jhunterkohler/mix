@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use crate::protocol::Request;
 use crate::session::{Flow, Session};
-use crate::transport::read_message;
+use crate::transport::{Message, read_message};
 
 mod breakpoints;
 mod execution;
@@ -25,16 +25,18 @@ mod session;
 mod transport;
 
 /// Reads messages from stdin until it ends, or until a message cannot be read, which is sent on.
+/// A message that is not JSON is reported on stderr and skipped.
 fn read_messages(messages: &Sender<io::Result<Value>>) {
     let mut stdin = io::stdin().lock();
 
     loop {
         match read_message(&mut stdin) {
-            Ok(Some(message)) => {
+            Ok(Some(Message::Json(message))) => {
                 if messages.send(Ok(message)).is_err() {
                     return;
                 }
             }
+            Ok(Some(Message::Bad(why))) => eprintln!("mixdap: ignored a message: {why}"),
             Ok(None) => return,
             Err(error) => {
                 let _ = messages.send(Err(error));
@@ -79,11 +81,16 @@ fn main() -> ExitCode {
     thread::spawn(move || read_messages(&sender));
 
     let mut session = Session::new(io::stdout().lock());
-    match serve(&mut session, &receiver) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
+    let served = serve(&mut session, &receiver);
+    // Whatever ended the session, nothing the program wrote is lost.
+    let flushed = session.flush();
+
+    let mut code = ExitCode::SUCCESS;
+    for result in [served, flushed] {
+        if let Err(error) = result {
             eprintln!("mixdap: {error}");
-            ExitCode::FAILURE
+            code = ExitCode::FAILURE;
         }
     }
+    code
 }

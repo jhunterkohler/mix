@@ -253,6 +253,7 @@ fn uris_are_refused() {
 fn restart_reloads() {
     let (mut client, _) = Client::launched(json!({ "program": primes() }));
     client.output_containing(TITLE);
+    assert_eq!(client.event("exited")["exitCode"], 0);
     client.event("terminated");
 
     let response = client.request("restart", json!({}));
@@ -458,4 +459,119 @@ fn requests_are_answered_while_the_program_runs() {
     client.event("terminated");
     assert_eq!(client.request("disconnect", json!({}))["success"], true);
     assert!(client.exit().success());
+}
+
+/// Writes the bytes of a message, framed with their length.
+fn framed(body: &str) -> Vec<u8> {
+    format!("Content-Length: {}\r\n\r\n{body}", body.len()).into_bytes()
+}
+
+#[test]
+fn garbage_between_requests_is_skipped() {
+    let mut client = Client::spawn();
+
+    client.write_bytes(&framed("nope"));
+    let response = client.request(
+        "initialize",
+        json!({ "clientID": "test", "adapterID": "mixal", "linesStartAt1": true }),
+    );
+
+    assert_eq!(response["success"], true, "{response}");
+}
+
+#[test]
+fn closing_the_stream_keeps_the_output() {
+    let dir = TempDir::new().unwrap();
+    let printed = dir.path().join("printed.txt");
+    let path = program(
+        dir.path(),
+        "print.mixal",
+        "START     OUT  LINE(18)\n          JBUS *(18)\n          IN   LINE(19)\n\
+         \x20         JBUS *(19)\n          HLT\nLINE      ALF  \"HELLO\"\n          ORIG *+23\n\
+         \x20         END  START\n",
+    );
+    let (mut client, response) = Client::configured(
+        Client::initialized(),
+        json!({ "program": path, "devices": { "printer": printed } }),
+        |client| {
+            set_lines(client, &path, &json!([{ "line": 3 }]));
+        },
+    );
+    assert_eq!(response["success"], true, "{response}");
+    client.stopped();
+
+    client.ok("continue", json!({ "threadId": 1 }));
+    client.close_stdin();
+
+    assert!(client.exit().success());
+    assert!(fs::read_to_string(&printed).unwrap().contains("HELLO"));
+}
+
+#[test]
+fn diagnostics_name_the_file_by_an_absolute_path() {
+    let dir = TempDir::new().unwrap();
+    program(dir.path(), "warn.mixal", " LDA VALEU\n HLT\n END 0\n");
+    let mut client = Client::initialized_in(Some(dir.path()), json!({}));
+
+    let launch = client.send("launch", json!({ "program": "warn.mixal" }));
+    let output = client.event("output");
+
+    let path = output["source"]["path"].as_str().expect("a path");
+    assert!(std::path::Path::new(path).is_absolute(), "{output}");
+    assert!(path.ends_with("warn.mixal"), "{output}");
+    assert_eq!(output["source"]["name"], "warn.mixal");
+    client.event("initialized");
+    client.request("configurationDone", json!({}));
+    client.response(launch);
+}
+
+#[test]
+fn realistic_io_makes_devices_take_time() {
+    let dir = TempDir::new().unwrap();
+    let path = program(
+        dir.path(),
+        "wait.mixal",
+        "START     OUT  0(18)\n          JBUS 2F(18)\n3H        HLT\n2H        INC1 1\n\
+         \x20         JBUS 2B(18)\n          JMP  3B\n          END  START\n",
+    );
+
+    let mut waited = Vec::new();
+    for realistic in [false, true] {
+        let (mut client, response) = Client::configured(
+            Client::initialized(),
+            json!({ "program": path, "realisticIo": realistic }),
+            |client| {
+                set_lines(client, &path, &json!([{ "line": 3 }]));
+            },
+        );
+        assert_eq!(response["success"], true, "{response}");
+        client.stopped();
+        waited.push(client.evaluate("rI1", "watch")["result"].as_str().unwrap().to_owned());
+    }
+
+    assert_eq!(waited[0], "+ 00 00 00 00 00 = 0");
+    assert_ne!(waited[1], waited[0]);
+}
+
+#[test]
+fn a_failed_restart_keeps_the_output_files() {
+    let dir = TempDir::new().unwrap();
+    let printed = dir.path().join("out.txt");
+    let cards = dir.path().join("in.txt");
+    fs::write(&cards, "").unwrap();
+    let (mut client, response) = Client::launched(json!({
+        "program": primes(),
+        "devices": { "printer": printed, "cards": cards },
+    }));
+    assert_eq!(response["success"], true, "{response}");
+    assert_eq!(client.event("exited")["exitCode"], 0);
+    client.event("terminated");
+    let before = fs::read_to_string(&printed).unwrap();
+    assert!(before.contains(TITLE));
+
+    fs::remove_file(&cards).unwrap();
+    let response = client.request("restart", json!({}));
+
+    assert_eq!(response["success"], false, "{response}");
+    assert_eq!(fs::read_to_string(&printed).unwrap(), before);
 }
