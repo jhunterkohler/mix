@@ -1487,3 +1487,96 @@ DONE     HLT
     // The outermost frame, called from MAIN, is gone.
     assert!(stack.iter().all(|each| *each == frame("REC", 3003, 3006)));
 }
+
+/// `SUB` returns past the word after the call, skipping the `JMP BAD` there.
+const SKIP: &str = "\
+* SUB returns to rJ+1
+         ORIG 3000
+MAIN     JMP  SUB
+         JMP  BAD
+         INCA 1
+         HLT
+BAD      HLT
+SUB      STJ  EXIT
+         LD1  EXIT(0:2)
+         JMP  1,1
+EXIT     JMP  *
+         END  MAIN
+";
+
+#[test]
+fn next_steps_over_a_subroutine_that_skips_on_return() {
+    let mut debugger = debugger(SKIP);
+
+    assert_eq!(run(&mut debugger, Resume::Next), Stop::Step);
+    assert_eq!(location(&debugger), 3002);
+    assert_eq!(debugger.call_stack(), []);
+}
+
+#[test]
+fn finish_returns_from_a_subroutine_that_skips_on_return() {
+    let mut debugger = debugger(SKIP);
+    run(&mut debugger, Resume::Step(2));
+    assert_eq!(debugger.call_stack(), [frame("SUB", 3005, 3000)]);
+
+    assert_eq!(run(&mut debugger, Resume::Finish), Stop::Step);
+    assert_eq!(location(&debugger), 3002);
+    assert_eq!(debugger.call_stack(), []);
+}
+
+#[test]
+fn a_jump_two_past_the_return_address_returns() {
+    let source = SKIP.replace("JMP  1,1", "JMP  2,1").replace("INCA 1", "NOP");
+    let mut debugger = debugger(&source);
+    run(&mut debugger, Resume::Step(2));
+
+    assert_eq!(run(&mut debugger, Resume::Finish), Stop::Step);
+    assert_eq!(location(&debugger), 3003);
+    assert_eq!(debugger.call_stack(), []);
+}
+
+#[test]
+fn a_jump_three_past_the_return_address_does_not_return() {
+    let source = SKIP.replace("JMP  1,1", "JMP  3,1");
+    let mut debugger = debugger(&source);
+    run(&mut debugger, Resume::Step(2));
+
+    assert_eq!(run(&mut debugger, Resume::Finish), Stop::Halted);
+    assert_eq!(location(&debugger), 3005);
+    assert_eq!(debugger.call_stack(), [frame("SUB", 3005, 3000)]);
+}
+
+#[test]
+fn a_jump_from_the_exit_moved_past_the_return_address_returns() {
+    let source = SKIP.replace(
+        "         LD1  EXIT(0:2)\n         JMP  1,1\n",
+        "         LDA  EXIT(0:2)\n         INCA 1\n         STA  EXIT(0:2)\n",
+    );
+    let mut debugger = debugger(&source);
+
+    assert_eq!(run(&mut debugger, Resume::Next), Stop::Step);
+    assert_eq!(location(&debugger), 3002);
+    assert_eq!(debugger.call_stack(), []);
+}
+
+#[test]
+fn a_jump_written_past_the_return_address_does_not_return() {
+    let source = "\
+* DONE is the word after EXIT, where every recursive call returns to
+         ORIG 3000
+MAIN     ENT1 3
+         JMP  REC
+         HLT
+REC      STJ  EXIT
+         DEC1 1
+         J1Z  DONE
+         JMP  REC
+EXIT     JMP  *
+DONE     HLT
+         END  MAIN
+";
+    let mut debugger = debugger(source);
+
+    assert_eq!(resume(&mut debugger), Stop::Halted);
+    assert_eq!(debugger.call_stack().len(), 3);
+}

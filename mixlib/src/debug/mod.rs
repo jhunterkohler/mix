@@ -36,9 +36,15 @@ pub enum Resume {
     /// Execute this many instructions.
     Step(u64),
     /// Execute an instruction, and if it calls a subroutine, run until that returns.
+    ///
+    /// Calls and returns are found as [`Debugger::call_stack`] says: a subroutine that returns
+    /// some other way, as a coroutine can, runs on until something else stops the program.
     Next,
     /// Run until the current subroutine returns, or as [`Continue`](Self::Continue) if there is
     /// none.
+    ///
+    /// The return is found as [`Debugger::call_stack`] says: a subroutine that returns some other
+    /// way, as a coroutine can, runs on until something else stops the program.
     Finish,
     /// Run until the program arrives at the location, which is resolved first. Being there at
     /// the start does not count.
@@ -300,7 +306,7 @@ impl Debugger {
                 return Stop::LimitReached;
             }
 
-            let target = self.jump_target();
+            let jump = self.next_jump();
             let mut trace = self.trace();
             let outcome = match self.emulator.step_with(&mut trace) {
                 Ok(Outcome::Blocked { unit }) => {
@@ -315,7 +321,7 @@ impl Debugger {
             self.instructions += 1;
             self.last_executed = here.map(|(address, _)| address);
 
-            let pushed = self.last_executed.is_some_and(|address| self.track_call(address, target));
+            let pushed = self.last_executed.is_some_and(|address| self.track_call(address, jump));
             goal = goal.after_instruction(pushed, self.stack.depth());
 
             let (_, stop) =
