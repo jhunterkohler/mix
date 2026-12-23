@@ -448,3 +448,85 @@ fn paper_tape_reads_a_file() {
     assert_eq!(stdout(&assert).trim_end(), "PUNCHED");
     assert_eq!(ws.read("paper.txt"), "PUNCHED\n");
 }
+
+/// Stores outside memory, which faults.
+const FAULTS: &str = " ORIG 3000\nSTART ENT1 4000\n STA 0,1\n HLT\n END START\n";
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_failed_flush_at_hlt_is_reported_once() {
+    let ws = Workspace::new();
+    ws.write("print.mixal", PRINT);
+
+    let assert = ws.run().args(["--device", "printer=/dev/full", "print.mixal"]).assert().code(3);
+    let err = stderr(&assert);
+
+    assert_eq!(err.matches("device unit 18").count(), 1, "{err}");
+}
+
+#[test]
+fn trace_shows_the_faulting_instruction() {
+    let ws = Workspace::new();
+    ws.write("fault.mixal", FAULTS);
+
+    let assert = ws.run().args(["--trace", "fault.mixal"]).assert().code(3);
+    let err = stderr(&assert);
+    let lines: Vec<&str> = err.lines().collect();
+
+    assert_eq!(lines.len(), 3, "{err}");
+    assert!(lines[1].starts_with("3001  line 3  STA"), "{err}");
+    assert!(lines[1].ends_with("(faulted)"), "{err}");
+    assert!(lines[2].starts_with("error: at 3001 (line 3)"), "{err}");
+}
+
+#[test]
+fn a_closed_stderr_does_not_stop_the_run() {
+    let ws = Workspace::new();
+    ws.write("print.mixal", PRINT);
+    let (reader, writer) = std::io::pipe().unwrap();
+
+    drop(reader);
+
+    let output = std::process::Command::new(assert_cmd::cargo::cargo_bin("mixemu"))
+        .current_dir(ws.dir.path())
+        .args(["run", "--colors", "never", "--trace", "print.mixal"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::from(writer))
+        .output()
+        .unwrap();
+
+    assert!(output.status.success(), "{:?}", output.status);
+    assert!(String::from_utf8(output.stdout).unwrap().contains("HELLO"));
+}
+
+#[test]
+fn a_unit_given_twice_shows_the_run_usage() {
+    let ws = Workspace::new();
+    ws.write("print.mixal", PRINT);
+
+    let assert = ws
+        .run()
+        .args(["--device", "cards=a.txt", "--device", "16=b.txt", "print.mixal"])
+        .assert()
+        .code(2);
+
+    assert!(stderr(&assert).contains("Usage: mixemu run"), "{}", stderr(&assert));
+}
+
+#[test]
+fn a_mix_file_with_a_changed_source_runs_without_lines() {
+    let ws = Workspace::new();
+    ws.write("fault.mixal", FAULTS);
+    let ast: Ast = FAULTS.parse().unwrap();
+    let mut program = assemble(&ast, FAULTS, Some(ws.path("fault.mixal"))).result.unwrap();
+    let mut file = fs::File::create(ws.path("fault.mix")).unwrap();
+    program.encode(&mut file).unwrap();
+    ws.write("fault.mixal", &format!("* changed\n{FAULTS}"));
+
+    let assert = ws.run().arg("fault.mix").assert().code(3);
+    let err = stderr(&assert);
+
+    assert!(err.contains("has changed since"), "{err}");
+    assert!(err.contains("error: at 3001:"), "{err}");
+    assert!(!err.contains("error: at 3001 (line"), "{err}");
+}

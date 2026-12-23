@@ -8,9 +8,17 @@ use mixlib::debug::{
     format_word, format_word_with_value,
 };
 use mixlib::dev::DeviceUnit;
+use mixlib::emu::Emulator;
 use mixlib::mem::MemoryAddress;
 use mixlib::num::Word;
 use mixlib::symbol::Symbol;
+
+/// Warns on stderr of each device that could not start again when the program was loaded.
+pub fn warn_restart_failures(emulator: &Emulator) {
+    for (unit, error) in emulator.restart_failures() {
+        eprintln!("warning: unit {}: {error}", unit.to_usize());
+    }
+}
 
 /// What a breakpoint is, as the user asked for it.
 #[derive(Debug, Clone, PartialEq, Eq)]

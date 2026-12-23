@@ -69,7 +69,7 @@ pub fn main(
         path: options.program.clone(),
         loaded: fs::read(&options.program).ok(),
         colors: options.colors,
-        recorder: Recorder::new(&program, options.trace, options.profile),
+        recorder: Recorder::new(&program, source.as_deref(), options.trace, options.profile),
         debugger: Debugger::new(emulator, program, source),
         input: (!terminal_file).then_some(input),
         kinds: BTreeMap::new(),
@@ -556,7 +556,7 @@ impl Session {
                     println!("Deleted breakpoint {}: {error}", breakpoint.id.0);
                     self.kinds.remove(&breakpoint.id);
                 }
-                self.recorder.reload(self.debugger.program());
+                self.recorder.reload(self.debugger.program(), self.debugger.source());
                 self.loaded = Some(contents);
                 self.list_next = None;
             }

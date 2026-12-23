@@ -22,11 +22,18 @@ mod show;
 /// Loads the program and makes an emulator with the devices asked for, which the program is not
 /// yet loaded into.
 fn load(
+    command: &str,
     options: &Options,
     stdio: StdioPolicy,
 ) -> Result<(Emulator, Program, Option<String>), ExitCode> {
     if let Err(message) = options.devices.check() {
-        Cli::command().error(ErrorKind::ArgumentConflict, message).exit();
+        let mut cli = Cli::command();
+
+        cli.build();
+        match cli.find_subcommand_mut(command) {
+            Some(subcommand) => subcommand.error(ErrorKind::ArgumentConflict, message).exit(),
+            None => cli.error(ErrorKind::ArgumentConflict, message).exit(),
+        }
     }
 
     let (program, source) = load::program(&options.program, &load::renderer(options.colors))
@@ -46,9 +53,10 @@ fn load(
 }
 
 fn run(options: &Options) -> ExitCode {
-    match load(options, StdioPolicy::Run) {
+    match load("run", options, StdioPolicy::Run) {
         Ok((mut emulator, program, source)) => {
             emulator.load(&program);
+            show::warn_restart_failures(&emulator);
             run::run(&mut emulator, &program, source.as_deref(), options)
         }
         Err(exit) => exit,
@@ -58,7 +66,7 @@ fn run(options: &Options) -> ExitCode {
 fn debug(options: &DebugOptions) -> ExitCode {
     let input = InputQueue::default();
 
-    match load(&options.options, StdioPolicy::Debug(input.clone())) {
+    match load("debug", &options.options, StdioPolicy::Debug(input.clone())) {
         Ok((emulator, program, source)) => repl::main(emulator, program, source, input, options),
         Err(exit) => exit,
     }

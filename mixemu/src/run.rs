@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use mixlib::asm::{Program, SourceMapKind};
 use mixlib::debug::{Format, format_word};
 use mixlib::dev::DeviceUnit;
-use mixlib::emu::{Emulator, Fault, Machine, Outcome, RunOutcome};
+use mixlib::emu::{Emulator, Fault, FaultKind, Machine, Outcome, RunOutcome};
 use mixlib::mem::{Memory, MemoryAddress};
 use mixlib::num::{Short, Word};
 
@@ -41,8 +41,14 @@ enum End {
 struct Lines(Vec<Option<usize>>);
 
 impl Lines {
-    fn new(program: &Program) -> Self {
+    /// Reads the lines of `program`, unless it was assembled from a source file that is not
+    /// `source`, which has changed since or cannot be read.
+    fn new(program: &Program, source: Option<&str>) -> Self {
         let mut lines = vec![None; Memory::LEN];
+
+        if source.is_none() && program.debug_info().source_path().is_some() {
+            return Self(lines);
+        }
 
         for entry in program.debug_info().source_map() {
             if entry.kind() != SourceMapKind::Generated {
@@ -232,6 +238,8 @@ impl Fetched {
 /// the time they take, for `--trace`, `--profile` and `--stats`.
 pub struct Recorder {
     trace: bool,
+    /// Whether writing the trace has failed, after which nothing more is written.
+    trace_failed: bool,
     profile: Option<Profile>,
     lines: Lines,
     /// How many instructions were executed.
@@ -241,11 +249,12 @@ pub struct Recorder {
 }
 
 impl Recorder {
-    pub fn new(program: &Program, trace: bool, profile: bool) -> Self {
+    pub fn new(program: &Program, source: Option<&str>, trace: bool, profile: bool) -> Self {
         Self {
             trace,
+            trace_failed: false,
             profile: profile.then(Profile::new),
-            lines: Lines::new(program),
+            lines: Lines::new(program, source),
             count: 0,
             time: 0,
         }
@@ -253,8 +262,8 @@ impl Recorder {
 
     /// Follows `program` from now on, loaded in place of the one before. The profile starts again,
     /// as the addresses in it were the old program's, but the counts go on.
-    pub fn reload(&mut self, program: &Program) {
-        self.lines = Lines::new(program);
+    pub fn reload(&mut self, program: &Program, source: Option<&str>) {
+        self.lines = Lines::new(program, source);
         if self.profile.is_some() {
             self.profile = Some(Profile::new());
         }
@@ -276,14 +285,33 @@ impl Recorder {
             profile.record(address, time);
         }
         if self.trace {
-            let instruction = format_word(word, Format::Instruction);
-            let line =
-                self.lines.of(before.location).map_or_default(|line| format!("line {line}  "));
             let changes = before.state.changes(State::of(emulator.machine()));
             let changes = if changes.is_empty() { changes } else { format!("   {changes}") };
 
-            // Errors writing to stderr cannot be reported anywhere.
-            let _ = writeln!(err, "{}  {line}{instruction}{changes}", before.location);
+            self.trace_line(before, word, &changes, err);
+        }
+    }
+
+    /// Traces the instruction `before` was taken of, which faulted when `emulator` executed it.
+    pub fn faulted(&mut self, before: Fetched, err: &mut impl Write) {
+        if self.trace
+            && let Some((_, word)) = before.word
+        {
+            self.trace_line(before, word, "   (faulted)", err);
+        }
+    }
+
+    fn trace_line(&mut self, before: Fetched, word: Word, rest: &str, err: &mut impl Write) {
+        if self.trace_failed {
+            return;
+        }
+
+        let instruction = format_word(word, Format::Instruction);
+        let line = self.lines.of(before.location).map_or_default(|line| format!("line {line}  "));
+
+        // Errors writing to stderr cannot be reported anywhere.
+        if writeln!(err, "{}  {line}{instruction}{rest}", before.location).is_err() {
+            self.trace_failed = true;
         }
     }
 
@@ -325,9 +353,9 @@ pub fn run(
     source: Option<&str>,
     options: &Options,
 ) -> ExitCode {
-    let lines = Lines::new(program);
+    let lines = Lines::new(program, source);
     let mut err = BufWriter::new(io::stderr().lock());
-    let mut recorder = Recorder::new(program, options.trace, options.profile);
+    let mut recorder = Recorder::new(program, source, options.trace, options.profile);
     let max_instructions = options.max_instructions;
 
     let end = if recorder.per_instruction() || options.stats {
@@ -343,6 +371,10 @@ pub fn run(
     drop(err);
 
     let location = lines.describe(emulator.machine().location());
+    let end_fault_unit = match &end {
+        End::Fault(Fault { kind: FaultKind::Device { unit, .. }, .. }) => Some(*unit),
+        _ => None,
+    };
     let mut exit = match end {
         End::Halted => Exit::Halted,
         End::Blocked(unit) => {
@@ -359,7 +391,12 @@ pub fn run(
         }
     };
 
-    if let Err(error) = flushed {
+    // HLT flushes too, and its fault has already told of the same device.
+    let told = matches!(&end_fault_unit, Some(unit) if flushed.as_ref().is_err_and(|error| error.unit == *unit));
+
+    if let Err(error) = flushed
+        && !told
+    {
         eprintln!("error: {error}");
         if exit == Exit::Halted {
             exit = Exit::Fault;
@@ -407,7 +444,10 @@ fn step(
         let outcome = match emulator.step() {
             Ok(Outcome::Blocked { unit }) => return End::Blocked(unit),
             Ok(outcome) => outcome,
-            Err(fault) => return End::Fault(fault),
+            Err(fault) => {
+                recorder.faulted(before, err);
+                return End::Fault(fault);
+            }
         };
         recorder.executed(before, emulator, err);
 
