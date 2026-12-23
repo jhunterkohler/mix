@@ -161,29 +161,6 @@ impl Interactive {
         }
     }
 
-    /// Sends SIGINT until a line of stdout contains `text`: again every half second, in case one
-    /// is lost, but not after the line.
-    #[cfg(unix)]
-    #[track_caller]
-    fn interrupt_until(&mut self, text: &str) {
-        let deadline = Instant::now() + TIMEOUT;
-
-        while !self.stdout.iter().any(|line| line.contains(text)) {
-            assert!(Instant::now() < deadline, "no line with {text:?} in {:#?}", self.stdout);
-            ctrl_c(self.child.id());
-            let resend = Instant::now() + Duration::from_millis(500);
-            while let Ok(line) =
-                self.lines.recv_timeout(resend.saturating_duration_since(Instant::now()))
-            {
-                let found = line.contains(text);
-                self.stdout.push(line);
-                if found {
-                    break;
-                }
-            }
-        }
-    }
-
     /// Waits for `mixemu` to exit, doing `meanwhile` every so often until it does. Returns its
     /// stdout, its stderr and how it exited.
     fn finish(mut self, meanwhile: impl FnMut(u32)) -> (String, String, ExitStatus) {
@@ -828,8 +805,9 @@ fn ctrl_c_interrupts_the_program() {
     // Printed once the program runs, after the handler is set.
     mixemu.wait_for("HELLO");
 
-    // Once the program has paused, another Ctrl-C would end the session.
-    mixemu.interrupt_until("Interrupted.");
+    // One Ctrl-C only: once the program has paused, another would end the session.
+    ctrl_c(mixemu.child.id());
+    mixemu.wait_for("Interrupted.");
     let (stdout, stderr, status) = mixemu.finish(|_| {});
 
     let hello = format!("HELLO{}", " ".repeat(115));
@@ -1003,6 +981,19 @@ fn trace_shows_each_instruction() {
         "3002  line 6  ST1 100",
         "3003  line 7  CMP1 3006   ci=less",
     ]));
+}
+
+#[test]
+fn trace_shows_the_faulting_instruction() {
+    let ws = Workspace::new();
+    ws.write("fault.mixal", " ORIG 3000\nSTART ENT1 4000\n STA 0,1\n HLT\n END START\n");
+    let assert =
+        ws.command().args(["--batch", "--trace", "fault.mixal"]).write_stdin("r\n").assert();
+    let err = String::from_utf8_lossy(&assert.get_output().stderr).into_owned();
+    let traced: Vec<&str> = err.lines().filter(|line| line.contains("(faulted)")).collect();
+
+    assert_eq!(traced.len(), 1, "{err}");
+    assert!(traced[0].starts_with("3001  line 3  STA"), "{err}");
 }
 
 #[test]

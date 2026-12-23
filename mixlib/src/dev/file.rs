@@ -12,7 +12,8 @@ use super::{
 /// Opens `path` as the device for `unit`.
 ///
 /// Every file is created if missing. An output file (card punch, printer) keeps its contents until
-/// the device is restarted, as loading a program does. A terminal reads its input from the file and writes to
+/// the device is restarted, as loading a program does. Until then, writing to it overwrites from
+/// the start without emptying it. A terminal reads its input from the file and writes to
 /// `terminal_output`, which other units ignore.
 pub fn open_file(
     unit: DeviceUnit,

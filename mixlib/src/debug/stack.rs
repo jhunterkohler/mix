@@ -74,7 +74,7 @@ impl Debugger {
     /// address pops it, with any frames above it. So does a taken jump to one of the
     /// [`RETURN_SKIP`] words after the return address if the jump is indexed, as `JMP 1,1` is with
     /// the return address in rI1, or is the word the `STJ` stored the return address in: these
-    /// are how a subroutine with more than one exit returns past the word after the call. A
+    /// are how a subroutine with more than one exit returns past the word after the call.
     /// A word that is an `STJ` is never one of those: a jump there is a call. A subroutine that
     /// returns any other way, as a coroutine can, leaves its frame until one below
     /// it returns.

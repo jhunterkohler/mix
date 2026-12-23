@@ -452,6 +452,10 @@ impl Session {
                 (_, ran) => self.recorder.add(ran, emulator.clock().saturating_sub(clock)),
             }
 
+            if let (Stop::Fault(_), Some(before)) = (&stop, before) {
+                self.recorder.faulted(before, &mut io::stderr());
+            }
+
             match stop {
                 Stop::LimitReached => {
                     let executed = self.debugger.instructions() - start;
