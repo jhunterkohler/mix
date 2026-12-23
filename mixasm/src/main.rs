@@ -15,7 +15,6 @@ use crate::summary::Summary;
 
 mod cli;
 mod config;
-mod error_reporter;
 mod summary;
 
 fn could_not_finish(count: usize) -> anyhow::Error {

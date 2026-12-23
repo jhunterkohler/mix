@@ -1,0 +1,26 @@
+[package]
+name = "mixemu"
+version = "0.0.0"
+edition = "2024"
+readme = "Readme.md"
+license = "MIT"
+repository = "https://github.com/jhunterkohler/mix/tree/master/mixemu"
+description = "MIX emulator and debugger"
+keywords = ["emulator", "debugger", "mix", "mixal"]
+categories = ["command-line-utilities", "development-tools", "emulators"]
+homepage = "https://github.com/jhunterkohler/mix"
+
+[dependencies]
+annotate-snippets = "0.11.5"
+anyhow = "1.0.98"
+clap = { version = "4.5.24", features = ["derive"] }
+human-panic = "2.0.3"
+mixasm = { version = ">=0.1,<1", path = "../mixasm" }
+mixlib = { version = ">=0.6,<1", path = "../mixlib" }
+
+[dev-dependencies]
+assert_cmd = "2.2.2"
+tempfile = "3.27.0"
+
+[lints]
+workspace = true

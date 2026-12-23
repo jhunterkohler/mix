@@ -11,7 +11,7 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use crate::cli::Cli;
-use crate::error_reporter::ErrorReporter;
+use mixasm::error_reporter::ErrorReporter;
 
 pub struct Config {
     pub source: String,

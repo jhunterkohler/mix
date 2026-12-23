@@ -1,6 +1,8 @@
 //! Tests of the emulator through its public API.
 
+use std::cell::Cell;
 use std::cmp::Ordering;
+use std::rc::Rc;
 
 use mixlib::asm::assemble;
 use mixlib::ast::Ast;
@@ -9,8 +11,8 @@ use mixlib::dev::{
     Tape, Terminal, Transfer,
 };
 use mixlib::emu::{
-    Emulator, Fault, FaultKind, IndexReg, IoOperation, Machine, Observer, Outcome, RunOutcome,
-    Timing,
+    Emulator, Fault, FaultKind, FlushError, IndexReg, IoOperation, Machine, Observer, Outcome,
+    RunOutcome, Timing,
 };
 use mixlib::mem::{MemoryAddress, MemoryRange};
 use mixlib::num::{Byte, LocationCounter, Short, Sign, Word, machine};
@@ -1575,4 +1577,47 @@ fn a_device_that_cannot_flush_or_restart_faults() {
     emulator.reset();
     emulator.machine_mut().memory_mut()[address(0)] = word!(+, 0, 0, 0, 0, 35);
     assert_eq!(step_fault(&mut emulator).kind, fault("jammed"));
+}
+
+/// A tape unit that counts how often it is flushed.
+#[derive(Debug)]
+struct CountsFlushes(Rc<Cell<u32>>);
+
+impl Device for CountsFlushes {
+    fn kind(&self) -> DeviceKind {
+        DeviceKind::Tape
+    }
+
+    fn input(&mut self, _position: Word, _block: &mut [Word]) -> Result<Transfer, DeviceError> {
+        Ok(Transfer::Complete)
+    }
+
+    fn output(&mut self, _position: Word, _block: &[Word]) -> Result<(), DeviceError> {
+        Ok(())
+    }
+
+    fn control(&mut self, _m: Short, _position: Word) -> Result<(), DeviceError> {
+        Ok(())
+    }
+
+    fn flush(&mut self) -> Result<(), DeviceError> {
+        self.0.set(self.0.get() + 1);
+        Ok(())
+    }
+}
+
+#[test]
+fn flush_flushes_every_device_and_names_one_that_fails() {
+    let flushes = Rc::<Cell<u32>>::default();
+    let mut emulator = Emulator::new();
+    emulator.attach(DeviceUnit::Tape3, Box::new(CountsFlushes(Rc::clone(&flushes)))).unwrap();
+
+    emulator.flush().unwrap();
+    assert_eq!(flushes.get(), 1);
+
+    emulator.attach(DeviceUnit::Tape1, Box::new(Stuck)).unwrap();
+    let error = emulator.flush().unwrap_err();
+    assert_eq!(error, FlushError { unit: DeviceUnit::Tape1, error: DeviceError("stuck".into()) });
+    assert_eq!(error.to_string(), "device unit 1: stuck");
+    assert_eq!(flushes.get(), 2, "a failure does not keep later units from being flushed");
 }

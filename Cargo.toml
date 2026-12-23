@@ -6,6 +6,7 @@ members = [
     "mixfmt",
     "mixasm",
     "mixls",
+    "mixemu",
     "mixlib-macros",
 ]
 

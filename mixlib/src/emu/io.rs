@@ -70,6 +70,17 @@ impl Timing {
 #[error("device is of the wrong kind for the unit")]
 pub struct WrongDeviceKind(pub Box<dyn Device>);
 
+/// A device could not pass on its output. Returned by
+/// [`Emulator::flush`](super::Emulator::flush).
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("device unit {number}: {error}", number = .unit.to_usize())]
+pub struct FlushError {
+    /// The unit of the device.
+    pub unit: DeviceUnit,
+    /// What went wrong, as described by the device.
+    pub error: DeviceError,
+}
+
 /// What an operation that has not finished is doing with memory.
 #[derive(Debug)]
 enum Buffer {
@@ -219,14 +230,26 @@ impl Devices {
         self.units[unit.to_usize()].pending = Some(Pending { done_at, buffer });
     }
 
+    /// Flushes every device, even after one fails, returning the first failure.
+    pub(super) fn flush(&mut self) -> Result<(), FlushError> {
+        let mut result = Ok(());
+
+        for unit in DeviceUnit::iter() {
+            if let Some(device) = &mut self.units[unit.to_usize()].device
+                && let Err(error) = device.flush()
+                && result.is_ok()
+            {
+                result = Err(FlushError { unit, error });
+            }
+        }
+
+        result
+    }
+
     /// Flushes every device, returning when the last pending operation finishes, if it is now
     /// `time`.
     fn finish(&mut self, time: u64) -> Result<u64, FaultKind> {
-        for unit in DeviceUnit::iter() {
-            if let Some(device) = &mut self.units[unit.to_usize()].device {
-                device.flush().map_err(|error| device_fault(unit, &error))?;
-            }
-        }
+        self.flush().map_err(|FlushError { unit, error }| device_fault(unit, &error))?;
 
         Ok(DeviceUnit::iter().fold(time, |time, unit| self.ready_at(unit, time)))
     }

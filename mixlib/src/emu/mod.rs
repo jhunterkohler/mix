@@ -22,7 +22,7 @@ mod register;
 
 pub(crate) use execute::indexed_address;
 pub use fault::*;
-pub use io::{Timing, WrongDeviceKind};
+pub use io::{FlushError, Timing, WrongDeviceKind};
 pub use machine::*;
 pub use register::*;
 
@@ -141,6 +141,16 @@ impl Emulator {
     pub fn load(&mut self, program: &Program) {
         self.reset();
         self.machine.load_program(program);
+    }
+
+    /// Passes on the output every device holds, as `HLT` does. Every device is flushed even if one
+    /// fails; the first failure is returned.
+    ///
+    /// Nothing waits for pending operations: a device is given an output block when the `OUT`
+    /// starts. Call this before giving up on a program that has not halted, so that none of its
+    /// output is lost.
+    pub fn flush(&mut self) -> Result<(), FlushError> {
+        self.devices.flush()
     }
 
     /// Returns the machine and the clock to their initial state, drops pending operations and
