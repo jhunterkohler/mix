@@ -2,9 +2,8 @@
 
 use std::cmp::Ordering;
 
-use crate::asm::{Instruction, Op};
 use crate::dev::DeviceUnit;
-use crate::emu::{IoOperation, MachineRegisters, Observer, Reg, indexed_address};
+use crate::emu::{IoOperation, MachineRegisters, Observer, Reg};
 use crate::mem::{MemoryAddress, MemoryRange};
 use crate::num::{FieldSpec, Sign, Word};
 
@@ -58,7 +57,8 @@ pub(super) struct Trace {
     registers: MachineRegisters,
     overflow: bool,
     comparison: Ordering,
-    /// The address and field of the operand, if the instruction takes a field of one.
+    /// The address and field of the operand, if the instruction takes one word of memory as
+    /// its operand. Other accesses are of whole words.
     operand: Option<(MemoryAddress, FieldSpec)>,
     /// What memory was read and written, in order.
     events: Vec<Event>,
@@ -67,6 +67,10 @@ pub(super) struct Trace {
 }
 
 impl Observer for Trace {
+    fn operand(&mut self, address: MemoryAddress, field: FieldSpec) {
+        self.operand = Some((address, field));
+    }
+
     fn read(&mut self, address: MemoryAddress) {
         self.events.push(Event::Read(address));
     }
@@ -81,6 +85,14 @@ impl Observer for Trace {
 }
 
 impl Debugger {
+    /// Whether an enabled breakpoint watches what instructions do, so that they are to be
+    /// [traced](Self::trace).
+    pub(super) fn watching(&self) -> bool {
+        self.breakpoints.iter().any(|breakpoint| {
+            breakpoint.options.enabled && !matches!(breakpoint.spec, BreakpointSpec::Code(_))
+        })
+    }
+
     /// Records the state before the next instruction, to be told what it does.
     pub(super) fn trace(&self) -> Trace {
         let machine = self.emulator.machine();
@@ -89,65 +101,10 @@ impl Debugger {
             registers: *machine.registers(),
             overflow: machine.overflow_toggle(),
             comparison: machine.comparison_indicator(),
-            operand: self.operand(),
+            operand: None,
             events: Vec::new(),
             unit: None,
         }
-    }
-
-    /// The part of memory that the next instruction loads, stores or compares.
-    ///
-    /// Other instructions that access memory do so in whole words.
-    fn operand(&self) -> Option<(MemoryAddress, FieldSpec)> {
-        use Op::*;
-
-        let machine = self.emulator.machine();
-        let instruction = Instruction::try_from(machine.memory()[self.current_address()?]).ok()?;
-        if !matches!(
-            instruction.op(),
-            LDA | LD1
-                | LD2
-                | LD3
-                | LD4
-                | LD5
-                | LD6
-                | LDX
-                | LDAN
-                | LD1N
-                | LD2N
-                | LD3N
-                | LD4N
-                | LD5N
-                | LD6N
-                | LDXN
-                | STA
-                | ST1
-                | ST2
-                | ST3
-                | ST4
-                | ST5
-                | ST6
-                | STX
-                | STJ
-                | STZ
-                | CMPA
-                | CMP1
-                | CMP2
-                | CMP3
-                | CMP4
-                | CMP5
-                | CMP6
-                | CMPX
-                | ADD
-                | SUB
-                | MUL
-                | DIV
-        ) {
-            return None;
-        }
-        let address = indexed_address(instruction, machine.registers())?;
-
-        Some((MemoryAddress::try_from(address).ok()?, FieldSpec::from_byte(instruction.field())?))
     }
 
     /// What a watchpoint on `spec` saw of the instruction just executed, or `None` if it does not

@@ -16,8 +16,8 @@ use mixlib::emu::{
     RunOutcome, Timing,
 };
 use mixlib::mem::{MemoryAddress, MemoryRange};
-use mixlib::num::{Byte, LocationCounter, Short, Sign, Word, machine};
-use mixlib::{byte, short, word};
+use mixlib::num::{Byte, FieldSpec, LocationCounter, Short, Sign, Word, machine};
+use mixlib::{byte, field, short, word};
 
 fn load(src: &str) -> Emulator {
     load_into(Emulator::new(), src)
@@ -399,6 +399,7 @@ fn loading_and_resetting_clear_the_state() {
 #[derive(Default)]
 struct Recorder {
     ios: Vec<(DeviceUnit, IoOperation)>,
+    operands: Vec<(MemoryAddress, FieldSpec)>,
     reads: Vec<MemoryAddress>,
     writes: Vec<(MemoryAddress, Word, Word)>,
 }
@@ -406,6 +407,10 @@ struct Recorder {
 impl Observer for Recorder {
     fn io(&mut self, unit: DeviceUnit, operation: IoOperation) {
         self.ios.push((unit, operation));
+    }
+
+    fn operand(&mut self, address: MemoryAddress, field: FieldSpec) {
+        self.operands.push((address, field));
     }
 
     fn read(&mut self, address: MemoryAddress) {
@@ -430,12 +435,53 @@ fn observer_sees_operand_reads_and_writes() {
 }
 
 #[test]
+fn observer_is_told_the_operand_of_each_instruction_that_has_one() {
+    let mut emulator = load(
+        " ORIG 0
+ LDA 100(1:2)
+ LD1 101(4:5)
+ STA 102(0:3)
+ CMPX 103(5:5)
+ ADD 104
+ FADD 105
+ FDIV 106
+ FCMP 107
+ ENT1 200
+ MOVE 100(2)
+ ENTA 0
+ HLT
+ ORIG 106
+ CON 1
+ END 0",
+    );
+    let mut recorder = Recorder::default();
+
+    while emulator.step_with(&mut recorder).unwrap() != Outcome::Halted {}
+
+    let operand = |at, field| (address(at), field);
+    assert_eq!(
+        recorder.operands,
+        [
+            operand(100, field!(1:2)),
+            operand(101, field!(4:5)),
+            operand(102, field!(0:3)),
+            operand(103, field!(5:5)),
+            operand(104, field!(0:5)),
+            operand(105, field!(0:5)),
+            operand(106, field!(0:5)),
+            operand(107, field!(0:5)),
+        ]
+    );
+}
+
+#[test]
 fn observer_is_not_told_of_a_faulting_instruction() {
     let mut emulator = load(" ORIG 0\n LD1 100\n ORIG 100\n CON 5000\n END 0");
     let mut recorder = Recorder::default();
 
     step_fault_with(&mut emulator, &mut recorder);
 
+    assert_eq!(recorder.operands, Vec::new());
     assert_eq!(recorder.reads, Vec::new());
     assert_eq!(recorder.writes, Vec::new());
     assert_eq!(recorder.ios, Vec::new());
@@ -445,6 +491,7 @@ fn observer_is_not_told_of_a_faulting_instruction() {
 
     step_fault_with(&mut emulator, &mut recorder);
 
+    assert_eq!(recorder.operands, Vec::new());
     assert_eq!(recorder.reads, Vec::new());
     assert_eq!(recorder.writes, Vec::new());
     assert_eq!(recorder.ios, Vec::new());

@@ -204,6 +204,9 @@ pub enum BreakpointError {
 
 impl Debugger {
     /// Adds a breakpoint, returning its identifier.
+    ///
+    /// A code breakpoint added where the program is stopped does not fire before the instruction
+    /// there is executed: it fires the next time the program arrives there.
     pub fn add(
         &mut self,
         spec: BreakpointSpec,
@@ -249,9 +252,8 @@ impl Debugger {
     /// Handles the breakpoints that `reached` picks, in the order they were added, giving it what
     /// each saw. Counts their hits, logs, and removes the temporary ones that stopped or logged.
     ///
-    /// Returns whether any was reached, and the stop if they call for one. A condition that fails
-    /// to evaluate takes the place of the others that would have stopped, which stay even if
-    /// temporary.
+    /// Returns whether any was reached, and the stop if they call for one. The first condition
+    /// that fails to evaluate stops the program with the others that would have stopped.
     pub(super) fn fire(
         &mut self,
         reached: impl Fn(&Self, &Breakpoint) -> Option<Vec<Change>>,
@@ -260,8 +262,7 @@ impl Debugger {
         let mut any = false;
         let mut hits = Vec::new();
         let mut failed = None;
-        let mut logged = Vec::new();
-        let mut stopping = Vec::new();
+        let mut used_up = Vec::new();
 
         for index in 0..self.breakpoints.len() {
             let breakpoint = &self.breakpoints[index];
@@ -276,7 +277,7 @@ impl Debugger {
             let id = breakpoint.id;
             match breakpoint.options.condition.as_ref().map(|condition| self.evaluate(condition)) {
                 Some(Err(error)) => {
-                    failed.get_or_insert(Stop::ConditionError { id, error });
+                    failed.get_or_insert((id, error));
                     continue;
                 }
                 Some(Ok(value)) if value.number == 0 => continue,
@@ -289,21 +290,21 @@ impl Debugger {
                 continue;
             }
 
-            let temporary = breakpoint.options.temporary;
+            if breakpoint.options.temporary {
+                used_up.push(id);
+            }
             if let Some(template) = &breakpoint.options.log {
                 log(&self.render(template));
-                logged.extend(temporary.then_some(id));
             } else {
                 hits.push(Hit { id, changes });
-                stopping.extend(temporary.then_some(id));
             }
         }
 
-        let stop = failed.or_else(|| {
-            logged.append(&mut stopping);
-            (!hits.is_empty()).then_some(Stop::Breakpoint(hits))
-        });
-        for id in logged {
+        let stop = match failed {
+            Some((id, error)) => Some(Stop::ConditionError { id, error, hits }),
+            None => (!hits.is_empty()).then_some(Stop::Breakpoint(hits)),
+        };
+        for id in used_up {
             self.remove(id);
         }
 

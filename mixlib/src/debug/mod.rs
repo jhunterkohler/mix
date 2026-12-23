@@ -104,6 +104,11 @@ pub enum Stop {
         id: BreakpointId,
         /// Why not.
         error: EvalError,
+        /// The other breakpoints that stopped the program with it, as [`Breakpoint`] would list
+        /// them. Like any that stop, they are counted, and the temporary ones are removed.
+        ///
+        /// [`Breakpoint`]: Self::Breakpoint
+        hits: Vec<Hit>,
     },
     /// The location of [`Resume::Until`] is nowhere in the program, so nothing was executed.
     Unresolved(ResolveError),
@@ -348,8 +353,12 @@ impl Debugger {
             }
 
             let jump = self.next_jump();
-            let mut trace = self.trace();
-            let outcome = match self.emulator.step_with(&mut trace) {
+            let mut trace = self.watching().then(|| self.trace());
+            let stepped = match &mut trace {
+                Some(trace) => self.emulator.step_with(trace),
+                None => self.emulator.step(),
+            };
+            let outcome = match stepped {
                 Ok(Outcome::Blocked { unit }) => {
                     self.stopped = here;
                     self.interrupted = Some(goal);
@@ -365,8 +374,12 @@ impl Debugger {
             let pushed = self.last_executed.is_some_and(|address| self.track_call(address, jump));
             goal = goal.after_instruction(pushed, self.stack.depth());
 
-            let (_, stop) =
-                self.fire(|debugger, breakpoint| debugger.watched(&breakpoint.spec, &trace), log);
+            let stop = trace.and_then(|trace| {
+                let watched = |debugger: &Self, breakpoint: &Breakpoint| {
+                    debugger.watched(&breakpoint.spec, &trace)
+                };
+                self.fire(watched, log).1
+            });
 
             if outcome == Outcome::Halted {
                 let Some(stop) = stop else { return Stop::Halted };

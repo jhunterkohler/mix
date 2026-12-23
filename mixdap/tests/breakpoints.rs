@@ -244,6 +244,59 @@ fn data_breakpoint_on_a_symbol() {
 }
 
 #[test]
+fn a_failing_condition_on_a_data_breakpoint_stops_as_one() {
+    let dir = TempDir::new().unwrap();
+    let path = program(dir.path(), "stores.mixal", STORES);
+    let mut client = Client::at_entry(&path);
+    let info = client.ok("dataBreakpointInfo", json!({ "name": "X" }));
+    let data_id = info["dataId"].as_str().expect("X can be watched").to_owned();
+
+    let body = client.ok(
+        "setDataBreakpoints",
+        json!({ "breakpoints": [
+            { "dataId": data_id, "accessType": "write", "condition": "NOPE" },
+        ] }),
+    );
+    let set = body["breakpoints"].as_array().unwrap();
+    assert_eq!(set[0]["verified"], true, "{set:?}");
+    let id = set[0]["id"].as_i64().unwrap();
+
+    client.ok("continue", json!({ "threadId": 1 }));
+    let output = client.output_containing("the condition of breakpoint");
+    assert!(output.contains("NOPE"), "{output}");
+    let stopped = client.stopped();
+    assert_eq!(stopped["reason"], "data breakpoint");
+    assert_eq!(hit_ids(&stopped), vec![id]);
+    assert_eq!(client.line(), 4);
+}
+
+#[test]
+fn a_failing_condition_lists_the_other_hits_and_their_changes() {
+    let dir = TempDir::new().unwrap();
+    let path = program(dir.path(), "stores.mixal", STORES);
+    let mut client = Client::at_entry(&path);
+    let info = client.ok("dataBreakpointInfo", json!({ "name": "X" }));
+    let data_id = info["dataId"].as_str().expect("X can be watched").to_owned();
+
+    let body = client.ok(
+        "setDataBreakpoints",
+        json!({ "breakpoints": [
+            { "dataId": data_id, "accessType": "write", "condition": "NOPE" },
+            { "dataId": data_id, "accessType": "readWrite" },
+        ] }),
+    );
+    let set = body["breakpoints"].as_array().unwrap();
+    let ids: Vec<_> = set.iter().map(|set| set["id"].as_i64().unwrap()).collect();
+
+    client.ok("continue", json!({ "threadId": 1 }));
+    let output = client.output_containing(&format!("breakpoint {}: ", ids[1]));
+    assert!(output.contains("is + 00 00 00 00 05 = 5"), "{output}");
+    let stopped = client.stopped();
+    assert_eq!(stopped["reason"], "data breakpoint");
+    assert_eq!(hit_ids(&stopped), ids);
+}
+
+#[test]
 fn set_breakpoints_while_running() {
     let dir = TempDir::new().unwrap();
     let path =

@@ -2,6 +2,7 @@
 //! `gotoTargets`, `goto` and `exceptionInfo`, and telling the client why the program stopped.
 
 use std::io::{self, Write};
+use std::iter;
 use std::path::Path;
 
 use mixlib::debug::{Debugger, Format, Hit, Location, Resume, Stop, format_word};
@@ -142,12 +143,16 @@ impl<W: Write> Session<W> {
                 self.drain_output()?;
                 self.stopped("step", None)
             }
-            Stop::ConditionError { id, error } => {
+            Stop::ConditionError { id, error, hits } => {
                 self.drain_output()?;
                 let id_shown = self.breakpoints.client_id(id);
                 let message = format!("the condition of breakpoint {id_shown} failed: {error}");
                 self.output("console", &format!("{message}\n"))?;
-                self.stopped_by("breakpoint", Some(&message), &[id])
+                self.show_changes(&hits)?;
+
+                let ids: Vec<_> = iter::once(id).chain(hits.iter().map(|hit| hit.id)).collect();
+                let reason = self.breakpoints.reason(&[id]);
+                self.stopped_by(reason, Some(&message), &ids)
             }
             Stop::Unresolved(error) => {
                 self.drain_output()?;
@@ -159,6 +164,15 @@ impl<W: Write> Session<W> {
 
     /// Stops at breakpoints that fired, showing what watchpoints saw.
     fn hits(&mut self, hits: &[Hit]) -> io::Result<()> {
+        self.show_changes(hits)?;
+
+        let ids: Vec<_> = hits.iter().map(|hit| hit.id).collect();
+        let reason = self.breakpoints.reason(&ids);
+        self.stopped_by(reason, None, &ids)
+    }
+
+    /// Writes what the watchpoints among `hits` saw to the console.
+    fn show_changes(&mut self, hits: &[Hit]) -> io::Result<()> {
         let show = |word: Word| {
             format!("{} = {}", format_word(word, Format::Word), format_word(word, Format::Decimal))
         };
@@ -174,10 +188,7 @@ impl<W: Write> Session<W> {
                 self.output("console", &text)?;
             }
         }
-
-        let ids: Vec<_> = hits.iter().map(|hit| hit.id).collect();
-        let reason = self.breakpoints.reason(&ids);
-        self.stopped_by(reason, None, &ids)
+        Ok(())
     }
 
     /// Stops at a fault if the client asked to, and otherwise ends the program.

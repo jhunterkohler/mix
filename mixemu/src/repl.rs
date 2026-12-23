@@ -481,9 +481,12 @@ impl Session {
                 println!("Waiting for input from unit {}.", unit.to_usize());
                 println!("{}", here());
             }
-            End::Stop(Stop::ConditionError { id, error }) => {
+            End::Stop(Stop::ConditionError { id, error, hits }) => {
                 println!("The condition of breakpoint {} failed: {error}", id.0);
-                println!("{}", here());
+                if hits.is_empty() {
+                    println!("{}", here());
+                }
+                self.show_hits(&hits);
             }
             End::Stop(Stop::Unresolved(error)) => return Err(error.to_string()),
         }

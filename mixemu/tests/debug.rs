@@ -231,6 +231,23 @@ fn break_on_a_label_and_with_a_condition() {
 }
 
 #[test]
+fn a_failing_condition_shows_the_other_breakpoints() {
+    let ws = Workspace::new();
+    let assert = ws.batch(LOOP, "break 6 if NOPE\nbreak 6\nrun\n");
+
+    assert_output(
+        &assert,
+        &[
+            "Breakpoint 1 at 3002: line 6",
+            "Breakpoint 2 at 3002: line 6",
+            "The condition of breakpoint 1 failed: symbol NOPE is not defined",
+            "Breakpoint 2, line 6 (3002): ST1  X",
+        ],
+    );
+    assert.success();
+}
+
+#[test]
 fn watch_shows_old_and_new() {
     let ws = Workspace::new();
     let assert = ws.batch(LOOP, "watch X\nc\nrwatch X\nc\n");

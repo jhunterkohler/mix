@@ -280,6 +280,7 @@ impl<'a, O: Observer> Execution<'a, O> {
     fn read_operand(&mut self, field: FieldSpec) -> Result<Word, FaultKind> {
         let address = self.operand_address()?;
 
+        self.observer.operand(address, field);
         self.observer.read(address);
         Ok(self.machine.memory().load(address, field))
     }
@@ -307,6 +308,7 @@ impl<'a, O: Observer> Execution<'a, O> {
         let value = Short::try_from(convert(self.machine.memory().load(address, field)))
             .map_err(|_| FaultKind::LoadIndexOverflow)?;
 
+        self.observer.operand(address, field);
         self.observer.read(address);
         self.machine.registers_mut().set_index_reg(reg, value);
         Ok(())
@@ -321,6 +323,7 @@ impl<'a, O: Observer> Execution<'a, O> {
         let old = self.machine.memory()[address];
         let new = old.with_store(value.into(), field);
 
+        self.observer.operand(address, field);
         self.observer.write(address, old, new);
         self.machine.memory_mut()[address] = new;
         Ok(())
@@ -461,6 +464,7 @@ impl<'a, O: Observer> Execution<'a, O> {
             return Err(FaultKind::FloatDivisionByZero);
         }
 
+        self.observer.operand(address, field!(0:5));
         self.observer.read(address);
         let ra = self.machine.registers().reg_a();
         self.set_a_with_overflow(machine::fdiv(ra, operand));

@@ -4,8 +4,8 @@ use mixlib::asm::{Program, assemble};
 use mixlib::ast::Ast;
 use mixlib::debug::{
     Access, BreakpointError, BreakpointId, BreakpointSpec, Change, Debugger, Direction, EvalError,
-    Expression, Format, Frame, HitCondition, Location, LogTemplate, Options, Place, ResolveError,
-    Resolved, Resume, Stop, Value, Watched, format_word,
+    Expression, Format, Frame, Hit, HitCondition, Location, LogTemplate, Options, Place,
+    ResolveError, Resolved, Resume, Stop, Value, Watched, format_word,
 };
 use mixlib::dev::{DeviceKind, DeviceUnit, InputQueue, LinePrinter, SharedBuffer, Terminal};
 use mixlib::emu::{Emulator, IndexReg, IoOperation, Reg, Timing};
@@ -1294,7 +1294,7 @@ fn bad_condition_stops_with_an_error() {
     let id = add_with(&mut debugger, "4", options);
 
     let error = EvalError::BadAddress(5000);
-    assert_eq!(resume(&mut debugger), Stop::ConditionError { id, error });
+    assert_eq!(resume(&mut debugger), Stop::ConditionError { id, error, hits: Vec::new() });
     assert_eq!(location(&debugger), 3000);
     assert_eq!(resume(&mut debugger), Stop::Halted);
 }
@@ -1306,8 +1306,118 @@ fn bad_condition_on_a_watchpoint_stops_after_the_instruction() {
     let id = debugger.add(watch_spec(100, None, Access::Write), options).unwrap();
 
     let error = EvalError::BadAddress(5000);
-    assert_eq!(resume(&mut debugger), Stop::ConditionError { id, error });
+    assert_eq!(resume(&mut debugger), Stop::ConditionError { id, error, hits: Vec::new() });
     assert_eq!(location(&debugger), 3003);
+}
+
+#[test]
+fn a_failing_condition_reports_the_other_hits_too() {
+    let mut debugger = debugger(LOOP);
+    let options = Options { condition: Some(expression("NOPE")), ..Options::default() };
+    let first = add_with(&mut debugger, "6", options);
+    let second = add(&mut debugger, "6");
+
+    let stop = resume(&mut debugger);
+    let Stop::ConditionError { id, hits: others, .. } = stop else { panic!("{stop:?}") };
+    assert_eq!(id, first);
+    assert_eq!(others, [Hit { id: second, changes: Vec::new() }]);
+    assert_eq!(hits(&debugger, second), 1);
+    assert_eq!(location(&debugger), 3002);
+}
+
+#[test]
+fn a_temporary_breakpoint_beside_a_failing_condition_is_removed() {
+    let mut debugger = debugger(LOOP);
+    let options = Options { condition: Some(expression("NOPE")), ..Options::default() };
+    let failing = add_with(&mut debugger, "6", options);
+    let temporary = add_with(&mut debugger, "6", Options { temporary: true, ..Options::default() });
+
+    let stop = resume(&mut debugger);
+    let Stop::ConditionError { hits: others, .. } = stop else { panic!("{stop:?}") };
+    assert_eq!(others, [Hit { id: temporary, changes: Vec::new() }]);
+    assert!(debugger.breakpoint(temporary).is_none());
+    assert!(debugger.breakpoint(failing).is_some());
+}
+
+#[test]
+fn a_breakpoint_added_where_the_program_stopped_fires_on_the_next_arrival() {
+    let mut debugger = debugger(LOOP);
+    assert_eq!(run(&mut debugger, Resume::Step(2)), Stop::Step);
+    assert_eq!(location(&debugger), 3002);
+    let clock = debugger.emulator().clock();
+
+    let id = add(&mut debugger, "6");
+    assert_eq!(fired(resume(&mut debugger)), [id]);
+    assert_eq!(location(&debugger), 3002);
+    assert!(debugger.emulator().clock() > clock);
+    assert_eq!(ri1(&debugger), 2);
+}
+
+#[test]
+fn a_code_breakpoint_and_a_watchpoint_on_one_instruction() {
+    let mut debugger = debugger(LOOP);
+    let code = add(&mut debugger, "6");
+    let watch = watch(&mut debugger, 100, Access::Write);
+
+    assert_eq!(fired(resume(&mut debugger)), [code]);
+    assert_eq!(location(&debugger), 3002);
+    assert_eq!(debugger.emulator().machine().memory()[address(100)], word!(0));
+
+    let changes = vec![memory_change(100, 0, 1)];
+    assert_eq!(resume(&mut debugger), Stop::Breakpoint(vec![Hit { id: watch, changes }]));
+    assert_eq!(location(&debugger), 3003);
+}
+
+#[test]
+fn input_landing_while_an_instruction_waits_fires_once() {
+    let source = " ORIG 3000\nSTART IN 200(19)\n IN 200(19)\n HLT\n END START\n";
+    let mut timing = Timing::default();
+    timing.set(DeviceKind::Terminal, IoOperation::Input, 100);
+    let queue = InputQueue::default();
+    queue.push("A").unwrap();
+    let mut emulator = Emulator::with_timing(timing);
+    let terminal = Terminal::new(queue.clone(), SharedBuffer::default());
+    emulator.attach(unit(19), Box::new(terminal)).unwrap();
+    let mut debugger = Debugger::new(emulator, assembled(source), None);
+    let id = watch(&mut debugger, 200, Access::Change);
+
+    // The second `IN` waits for a line, so nothing has landed yet.
+    assert_eq!(resume(&mut debugger), Stop::NeedsInput { unit: unit(19) });
+    queue.push("A").unwrap();
+
+    // `A` is character 1, in the first byte. The first block lands while the second `IN` waits
+    // for the unit, and the second, the same, while `HLT` does.
+    let changes = vec![memory_change(200, 0, 1 << 24)];
+    assert_eq!(proceed(&mut debugger), Stop::Breakpoint(vec![Hit { id, changes }]));
+    assert_eq!(debugger.last_instruction(), Some(address(3001)));
+    assert_eq!(location(&debugger), 3002);
+    assert_eq!(resume(&mut debugger), Stop::Halted);
+    assert_eq!(hits(&debugger, id), 1);
+}
+
+#[test]
+fn an_overlapping_move_under_a_watch() {
+    let source = " ORIG 100\n CON 1\n CON 2\n CON 3\n ORIG 3000\nSTART ENT1 101\n MOVE 100(3)\n \
+                  HLT\n END START\n";
+    let mut debugger = debugger(source);
+    let id = watch(&mut debugger, 102, Access::Change);
+
+    let changes = vec![memory_change(102, 3, 1)];
+    assert_eq!(resume(&mut debugger), Stop::Breakpoint(vec![Hit { id, changes }]));
+    assert_eq!(location(&debugger), 3002);
+    assert_eq!(resume(&mut debugger), Stop::Halted);
+    assert_eq!(hits(&debugger, id), 1);
+}
+
+#[test]
+fn a_read_watch_sees_a_float_operand() {
+    let mut debugger = debugger(" ORIG 3000\nSTART FADD 100\n HLT\n END START\n");
+    let spec = watch_spec(100, Some(field!(1:2)), Access::Read);
+    debugger.add(spec, Options::default()).unwrap();
+
+    let target = Place::Memory(address(100), Some(field!(1:2)));
+    assert_eq!(changes(resume(&mut debugger)), [change(target, word!(0), word!(0))]);
+    assert_eq!(location(&debugger), 3001);
 }
 
 #[test]

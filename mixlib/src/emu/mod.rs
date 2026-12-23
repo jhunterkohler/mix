@@ -12,7 +12,7 @@ use crate::dev::{Device, DeviceError, DeviceUnit};
 use crate::emu::execute::Execution;
 use crate::emu::io::Devices;
 use crate::mem::MemoryAddress;
-use crate::num::Word;
+use crate::num::{FieldSpec, Word};
 
 mod execute;
 mod fault;
@@ -74,6 +74,12 @@ pub enum IoOperation {
 ///
 /// An instruction that faults or is blocked is not reported.
 pub trait Observer {
+    /// The instruction is about to load, store, compare or do arithmetic on the `field` of the
+    /// word at `address`. Called once, before that word is [read](Self::read) or
+    /// [written](Self::write), by each instruction that takes one word of memory as its operand.
+    /// The floating point instructions take all of it, `0:5`.
+    fn operand(&mut self, _address: MemoryAddress, _field: FieldSpec) {}
+
     /// An operand was read from `address`. Fetching instructions is not reported.
     fn read(&mut self, _address: MemoryAddress) {}
 
