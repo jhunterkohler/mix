@@ -4,7 +4,7 @@ use mixlib::asm::{Program, assemble};
 use mixlib::ast::Ast;
 use mixlib::debug::{
     Access, BreakpointError, BreakpointId, BreakpointSpec, Change, Debugger, Direction, EvalError,
-    Expression, Format, HitCondition, Location, LogTemplate, Options, Place, ResolveError,
+    Expression, Format, Frame, HitCondition, Location, LogTemplate, Options, Place, ResolveError,
     Resolved, Resume, Stop, Value, Watched, format_word,
 };
 use mixlib::dev::{DeviceKind, DeviceUnit, InputQueue, LinePrinter, SharedBuffer, Terminal};
@@ -1238,4 +1238,216 @@ fn a_temporary_watchpoint_fires_once() {
     assert_eq!(fired(resume(&mut debugger)), [id]);
     assert_eq!(debugger.breakpoints().count(), 0);
     assert_eq!(resume(&mut debugger), Stop::Halted);
+}
+
+const CALLS: &str = "\
+* MAIN calls SUB1, which calls SUB2
+         ORIG 3000
+MAIN     ENTA 0
+         JMP  SUB1
+         HLT
+SUB1     STJ  EXIT1
+         JMP  SUB2
+         INCA 1
+EXIT1    JMP  *
+SUB2     STJ  EXIT2
+         INCA 2
+EXIT2    JMP  *
+         END  MAIN
+";
+
+fn run(debugger: &mut Debugger, mode: Resume) -> Stop {
+    debugger.resume(mode, 10_000, &mut |_| {})
+}
+
+fn ra(debugger: &Debugger) -> i32 {
+    debugger.emulator().machine().registers().reg_a().to_i32()
+}
+
+fn frame(function: &str, entry: usize, call_site: usize) -> Frame {
+    Frame {
+        function: Some(function.to_owned()),
+        entry: address(entry),
+        return_address: address(call_site + 1),
+        call_site: address(call_site),
+    }
+}
+
+/// `CALLS` stopped before `INCA 2` in `SUB2`.
+fn in_sub2() -> Debugger {
+    let mut debugger = debugger(CALLS);
+    let id = add(&mut debugger, "11");
+    fired(resume(&mut debugger));
+    debugger.remove(id);
+    debugger
+}
+
+#[test]
+fn calls_push_frames() {
+    let mut debugger = in_sub2();
+
+    assert_eq!(debugger.call_stack(), [frame("SUB1", 3003, 3001), frame("SUB2", 3007, 3004)]);
+    debugger.restart();
+    assert_eq!(debugger.call_stack(), []);
+}
+
+#[test]
+fn returns_pop_frames() {
+    let mut debugger = debugger(CALLS);
+    add(&mut debugger, "8");
+
+    fired(resume(&mut debugger));
+    assert_eq!(debugger.call_stack(), [frame("SUB1", 3003, 3001)]);
+    assert_eq!(resume(&mut debugger), Stop::Halted);
+    assert_eq!(debugger.call_stack(), []);
+}
+
+#[test]
+fn jsj_does_not_push_a_frame() {
+    let source = " ORIG 3000\nMAIN JSJ SUB\nSUB STJ 1F\n HLT\n1H JMP *\n END MAIN\n";
+    let mut debugger = debugger(source);
+
+    assert_eq!(run(&mut debugger, Resume::Step(1)), Stop::Step);
+    assert_eq!(location(&debugger), 3001);
+    assert_eq!(debugger.call_stack(), []);
+}
+
+#[test]
+fn step_enters_a_subroutine() {
+    let mut debugger = debugger(CALLS);
+
+    assert_eq!(run(&mut debugger, Resume::Step(1)), Stop::Step);
+    assert_eq!(location(&debugger), 3001);
+    assert_eq!(run(&mut debugger, Resume::Step(1)), Stop::Step);
+    assert_eq!(location(&debugger), 3003);
+    assert_eq!(debugger.call_stack(), [frame("SUB1", 3003, 3001)]);
+}
+
+#[test]
+fn a_breakpoint_where_a_step_ends_does_not_fire_on_leaving() {
+    let mut debugger = debugger(CALLS);
+
+    assert_eq!(run(&mut debugger, Resume::Step(1)), Stop::Step);
+    let id = add(&mut debugger, "4");
+    assert_eq!(resume(&mut debugger), Stop::Halted);
+    assert_eq!(hits(&debugger, id), 0);
+}
+
+#[test]
+fn next_steps_over_it() {
+    let mut debugger = debugger(CALLS);
+    run(&mut debugger, Resume::Step(1));
+
+    assert_eq!(run(&mut debugger, Resume::Next), Stop::Step);
+    assert_eq!(location(&debugger), 3002);
+    assert_eq!(ra(&debugger), 3);
+    assert_eq!(debugger.call_stack(), []);
+}
+
+#[test]
+fn next_stops_at_a_breakpoint_inside() {
+    let mut debugger = debugger(CALLS);
+    run(&mut debugger, Resume::Step(1));
+    let id = add(&mut debugger, "11");
+
+    assert_eq!(fired(run(&mut debugger, Resume::Next)), [id]);
+    assert_eq!(location(&debugger), 3008);
+    // What was interrupted by the breakpoint is not carried on.
+    assert_eq!(proceed(&mut debugger), Stop::Halted);
+}
+
+#[test]
+fn finish_returns_to_the_caller() {
+    let mut debugger = in_sub2();
+
+    assert_eq!(run(&mut debugger, Resume::Finish), Stop::Step);
+    assert_eq!(location(&debugger), 3005);
+    assert_eq!(debugger.call_stack(), [frame("SUB1", 3003, 3001)]);
+    assert_eq!(run(&mut debugger, Resume::Finish), Stop::Step);
+    assert_eq!(location(&debugger), 3002);
+    assert_eq!(ra(&debugger), 3);
+    // With no frame to finish, it continues.
+    assert_eq!(run(&mut debugger, Resume::Finish), Stop::Halted);
+}
+
+#[test]
+fn next_survives_the_limit() {
+    let mut debugger = debugger(CALLS);
+    run(&mut debugger, Resume::Step(1));
+
+    let mut stop = debugger.resume(Resume::Next, 1, &mut |_| {});
+    let mut times = 0;
+    while stop == Stop::LimitReached && times < 100 {
+        stop = debugger.proceed(1, &mut |_| {});
+        times += 1;
+    }
+    assert_eq!(stop, Stop::Step);
+    assert_eq!(location(&debugger), 3002);
+    assert_eq!(times, 7);
+}
+
+#[test]
+fn step_n() {
+    let mut debugger = debugger(CALLS);
+
+    assert_eq!(run(&mut debugger, Resume::Step(4)), Stop::Step);
+    assert_eq!(location(&debugger), 3007);
+    assert_eq!(debugger.emulator().clock(), 5);
+    assert_eq!(debugger.resume(Resume::Step(3), 2, &mut |_| {}), Stop::LimitReached);
+    assert_eq!(location(&debugger), 3009);
+    assert_eq!(debugger.proceed(10, &mut |_| {}), Stop::Step);
+    assert_eq!(location(&debugger), 3005);
+}
+
+#[test]
+fn a_breakpoint_ends_a_step_early() {
+    let mut debugger = debugger(CALLS);
+    let id = add(&mut debugger, "*3003");
+
+    assert_eq!(fired(run(&mut debugger, Resume::Step(4))), [id]);
+    assert_eq!(location(&debugger), 3003);
+}
+
+#[test]
+fn until_line() {
+    let mut debugger = debugger(CALLS);
+
+    assert_eq!(run(&mut debugger, Resume::Until(Location::Line(8))), Stop::Step);
+    assert_eq!(location(&debugger), 3005);
+    assert_eq!(ra(&debugger), 2);
+}
+
+#[test]
+fn until_a_location_that_does_not_resolve_runs_nothing() {
+    let mut debugger = debugger(CALLS);
+    let label = "NOWHERE".parse().unwrap();
+
+    let error = ResolveError::UndefinedLabel(label);
+    assert_eq!(run(&mut debugger, Resume::Until(Location::Label(label))), Stop::Unresolved(error));
+    assert_eq!(location(&debugger), 3000);
+}
+
+#[test]
+fn recursion_is_capped_at_256() {
+    let source = "\
+* REC calls itself 299 times
+         ORIG 3000
+MAIN     ENT1 300
+         JMP  REC
+         HLT
+REC      STJ  EXIT
+         DEC1 1
+         J1Z  DONE
+         JMP  REC
+EXIT     JMP  *
+DONE     HLT
+         END  MAIN
+";
+    let mut debugger = debugger(source);
+
+    assert_eq!(resume(&mut debugger), Stop::Halted);
+    let stack = debugger.call_stack();
+    assert_eq!(stack.len(), 256);
+    // The outermost frame, called from MAIN, is gone.
+    assert!(stack.iter().all(|each| *each == frame("REC", 3003, 3006)));
 }

@@ -1,6 +1,6 @@
 //! Debugging of MIX programs: breakpoints at the places a programmer names, watchpoints on memory,
-//! registers, flags and devices, running until one of them fires, and [expressions](Expression)
-//! over the state there.
+//! registers, flags and devices, running or stepping until one of them fires, the
+//! [call stack](Debugger::call_stack), and [expressions](Expression) over the state there.
 //!
 //! A [`Debugger`] owns an [`Emulator`] and the program loaded into it. Line numbers here are
 //! 1-based, unlike those of the program's source map.
@@ -12,17 +12,20 @@ use crate::dev::DeviceUnit;
 use crate::emu::{Emulator, Fault, Outcome};
 use crate::mem::MemoryAddress;
 use crate::num::Short;
+use crate::symbol::SymbolName;
 
 mod breakpoint;
 mod expr;
 mod format;
 mod location;
+mod stack;
 mod watch;
 
 pub use breakpoint::*;
 pub use expr::*;
 pub use format::*;
 pub use location::*;
+pub use stack::*;
 pub use watch::*;
 
 /// How far [`Debugger::resume`] is to go. A breakpoint ends any of them early.
@@ -30,14 +33,45 @@ pub use watch::*;
 pub enum Resume {
     /// Run until something else stops the program.
     Continue,
-    /// Execute this many instructions. Not yet implemented.
+    /// Execute this many instructions.
     Step(u64),
-    /// Execute an instruction, and all of the subroutine it calls. Not yet implemented.
+    /// Execute an instruction, and if it calls a subroutine, run until that returns.
     Next,
-    /// Run until the current subroutine returns. Not yet implemented.
+    /// Run until the current subroutine returns, or as [`Continue`](Self::Continue) if there is
+    /// none.
     Finish,
-    /// Run until the location is reached. Not yet implemented.
+    /// Run until the program arrives at the location, which is resolved first. Being there at
+    /// the start does not count.
     Until(Location),
+}
+
+/// When a [`Resume`] is done, as far as it has got.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Goal {
+    /// Never.
+    Continue,
+    /// After this many more instructions.
+    Steps(u64),
+    /// After the next instruction, or once the call it makes returns.
+    Next,
+    /// Once the call stack is no deeper than this.
+    Depth(u64),
+    /// On arriving at the address after moving.
+    Until { address: MemoryAddress, moved: bool },
+}
+
+impl Goal {
+    /// What is left after an instruction that `pushed` a frame or not, leaving the stack at
+    /// `depth`.
+    fn after_instruction(self, pushed: bool, depth: u64) -> Self {
+        match self {
+            Self::Steps(count) => Self::Steps(count.saturating_sub(1)),
+            Self::Next if pushed => Self::Depth(depth - 1),
+            Self::Next => Self::Steps(0),
+            Self::Until { address, .. } => Self::Until { address, moved: true },
+            Self::Continue | Self::Depth(_) => self,
+        }
+    }
 }
 
 /// Why the program stopped.
@@ -45,7 +79,7 @@ pub enum Resume {
 pub enum Stop {
     /// Every breakpoint that fired on the instruction, in the order they were added.
     Breakpoint(Vec<Hit>),
-    /// A step is complete.
+    /// What [`Resume`] asked for is done.
     Step,
     /// A `HLT` was executed.
     Halted,
@@ -65,6 +99,8 @@ pub enum Stop {
         /// Why not.
         error: EvalError,
     },
+    /// The location of [`Resume::Until`] is nowhere in the program, so nothing was executed.
+    Unresolved(ResolveError),
 }
 
 /// A program being debugged.
@@ -75,6 +111,8 @@ pub struct Debugger {
     source: Option<String>,
     /// The line of each word that a line of the source put in memory.
     lines: FxHashMap<MemoryAddress, usize>,
+    /// The label of each line that put a word in memory, by address.
+    labels: FxHashMap<MemoryAddress, SymbolName>,
     /// In the order they were added.
     breakpoints: Vec<Breakpoint>,
     last_id: u32,
@@ -86,6 +124,10 @@ pub struct Debugger {
     halting: Option<(Short, u64)>,
     /// The address of the last instruction executed by [`resume`](Self::resume).
     last_executed: Option<MemoryAddress>,
+    stack: CallStack,
+    /// What [`Stop::LimitReached`] or [`Stop::NeedsInput`] interrupted, for
+    /// [`proceed`](Self::proceed) to carry on with.
+    interrupted: Option<Goal>,
 }
 
 impl Debugger {
@@ -102,17 +144,21 @@ impl Debugger {
             .filter(|entry| entry.kind() != SourceMapKind::Generated)
             .filter_map(|entry| Some((entry.address(), entry.line_no().checked_add(1)?)))
             .collect();
+        let labels = stack::labels(&program);
 
         let mut debugger = Self {
             emulator,
             program,
             source,
             lines,
+            labels,
             breakpoints: Vec::new(),
             last_id: 0,
             stopped: None,
             halting: None,
             last_executed: None,
+            stack: CallStack::default(),
+            interrupted: None,
         };
         debugger.restart();
         debugger
@@ -124,6 +170,8 @@ impl Debugger {
         self.stopped = None;
         self.halting = None;
         self.last_executed = None;
+        self.stack = CallStack::default();
+        self.interrupted = None;
 
         for breakpoint in &mut self.breakpoints {
             breakpoint.hits = 0;
@@ -170,19 +218,37 @@ impl Debugger {
     /// If a watchpoint stops on a `HLT`, the next call returns [`Stop::Halted`] without executing
     /// anything.
     ///
-    /// # Panics
-    ///
-    /// Only [`Resume::Continue`] is implemented.
+    /// The call stack is kept up to date whatever the mode.
     pub fn resume(
         &mut self,
         mode: Resume,
         max_instructions: u64,
         log: &mut dyn FnMut(&str),
     ) -> Stop {
-        match mode {
-            Resume::Continue => {}
-            Resume::Step(_) | Resume::Next | Resume::Finish | Resume::Until(_) => todo!(),
-        }
+        let goal = match mode {
+            Resume::Continue => Goal::Continue,
+            Resume::Step(count) => Goal::Steps(count),
+            Resume::Next => Goal::Next,
+            Resume::Finish => self.stack.depth().checked_sub(1).map_or(Goal::Continue, Goal::Depth),
+            Resume::Until(location) => match self.resolve(&location) {
+                Ok(resolved) => Goal::Until { address: resolved.address, moved: false },
+                Err(error) => return Stop::Unresolved(error),
+            },
+        };
+
+        self.run(goal, max_instructions, log)
+    }
+
+    /// Carries on after [`Stop::LimitReached`] or [`Stop::NeedsInput`] with what was interrupted,
+    /// and otherwise continues.
+    pub fn proceed(&mut self, max_instructions: u64, log: &mut dyn FnMut(&str)) -> Stop {
+        let goal = self.interrupted.unwrap_or(Goal::Continue);
+
+        self.run(goal, max_instructions, log)
+    }
+
+    fn run(&mut self, mut goal: Goal, max_instructions: u64, log: &mut dyn FnMut(&str)) -> Stop {
+        self.interrupted = None;
         if self.halting.take() == Some(self.position()) {
             return Stop::Halted;
         }
@@ -213,14 +279,23 @@ impl Debugger {
                 }
             }
 
+            if self.reached(goal) {
+                // Like a breakpoint's, the stop is not to fire breakpoints added there.
+                self.stopped = here;
+                return Stop::Step;
+            }
+
             if executed == max_instructions {
+                self.interrupted = Some(goal);
                 return Stop::LimitReached;
             }
 
+            let target = self.jump_target();
             let mut trace = self.trace();
             let outcome = match self.emulator.step_with(&mut trace) {
                 Ok(Outcome::Blocked { unit }) => {
                     self.stopped = here;
+                    self.interrupted = Some(goal);
                     return Stop::NeedsInput { unit };
                 }
                 Ok(outcome) => outcome,
@@ -228,6 +303,9 @@ impl Debugger {
             };
             executed += 1;
             self.last_executed = here.map(|(address, _)| address);
+
+            let pushed = self.last_executed.is_some_and(|address| self.track_call(address, target));
+            goal = goal.after_instruction(pushed, self.stack.depth());
 
             let (_, stop) =
                 self.fire(|debugger, breakpoint| debugger.watched(&breakpoint.spec, &trace), log);
@@ -243,10 +321,14 @@ impl Debugger {
         }
     }
 
-    /// Carries on after [`Stop::LimitReached`] or [`Stop::NeedsInput`] with what was interrupted.
-    pub fn proceed(&mut self, max_instructions: u64, log: &mut dyn FnMut(&str)) -> Stop {
-        // `Continue` is the only mode there is to interrupt.
-        self.resume(Resume::Continue, max_instructions, log)
+    /// Whether `goal` is done with the program where it is.
+    fn reached(&self, goal: Goal) -> bool {
+        match goal {
+            Goal::Continue | Goal::Next => false,
+            Goal::Steps(count) => count == 0,
+            Goal::Depth(depth) => self.stack.depth() <= depth,
+            Goal::Until { address, moved } => moved && self.current_address() == Some(address),
+        }
     }
 
     /// The location and the time, which tell whether the program has moved.
