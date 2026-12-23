@@ -18,10 +18,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`language-mixal.codeLens.enable`), both off by default.
 - Language features in unsaved (untitled) MIXAL documents.
 - A **MIXAL: Restart Server** command, and a log of which server binary is run.
+- Debugging with the bundled `mixdap` debug adapter: F5 or **Debug MIXAL File** debugs the open
+  file with no `launch.json`. Line, conditional, function, instruction and data breakpoints, log
+  points, stepping, registers, memory and devices, the debug console as the terminal, and a
+  `language-mixal.debugAdapter.path` setting.
 
 ### Changed
 
-- The extension now ships with the language server for its platform.
+- The extension now ships with the language server and debug adapter for its platform.
 - VS Code 1.151 or later is required.
 
 ### Fixed

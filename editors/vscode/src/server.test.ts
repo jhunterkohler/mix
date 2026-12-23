@@ -8,8 +8,12 @@ const BUNDLED = path.join(EXT, "server", "mixls");
 const DEBUG = path.join(EXT, "..", "..", "target", "debug", "mixls");
 const EXE = path.join(EXT, "server", "mixls.exe");
 
-function search(existing: string[], overrides: Partial<ServerSearch> = {}) {
-    return findServer({
+function search(
+    existing: string[],
+    overrides: Partial<ServerSearch> = {},
+    name: "mixls" | "mixdap" = "mixls"
+) {
+    return findServer(name, {
         configured: null,
         extensionPath: EXT,
         development: false,
@@ -61,4 +65,21 @@ test("windows looks for the exe", () => {
 
 test("nothing found is reported", () => {
     assert.equal(search([], { development: true }), undefined);
+});
+
+test("mixdap is found beside mixls", () => {
+    const bundled = path.join(EXT, "server", "mixdap");
+    const debug = path.join(EXT, "..", "..", "target", "debug", "mixdap");
+    const exe = path.join(EXT, "server", "mixdap.exe");
+
+    assert.deepEqual(search([bundled, debug], {}, "mixdap"), {
+        command: bundled,
+        source: "bundled",
+    } satisfies ServerLocation);
+    assert.deepEqual(
+        search([bundled, debug], { development: true }, "mixdap"),
+        { command: debug, source: "development" } satisfies ServerLocation
+    );
+    assert.equal(search([exe], { platform: "win32" }, "mixdap")?.command, exe);
+    assert.equal(search([BUNDLED, DEBUG], {}, "mixdap"), undefined);
 });

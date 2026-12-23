@@ -1,7 +1,7 @@
 # Developing the extension
 
-The extension is a thin client for the `mixls` language server in this repository. The packaged
-extension carries the server binary in its `server/` folder.
+The extension is a thin client for the `mixls` language server and the `mixdap` debug adapter in
+this repository. The packaged extension carries both binaries in its `server/` folder.
 
 ## Trying changes
 
@@ -13,14 +13,16 @@ The examples are a valid program (`primes.mixal`), programs with warnings (`warn
 deliberately broken ones (`bad-*.mixal`) for exercising diagnostics, hovers, completion and the rest. `examples/.vscode/settings.json` turns on
 the optional inlay hints and code lenses so they can be seen.
 
-In development the extension runs the debug build at `target/debug/mixls`. Rebuild it with the
-**build mixls** task and reload the host window to pick up server changes.
+In development the extension runs the debug builds at `target/debug/mixls` and
+`target/debug/mixdap`. Rebuild them with `cargo build -p mixls -p mixdap` and reload the host window
+to pick up changes. Press F5 in `primes.mixal` there to debug it.
 
-**Extension (release)** instead builds the release server into `server/` and, by
-setting `MIXLS_USE_BUNDLED=1`, runs it as the packaged extension would. A binary left in `server/`
+**Extension (release)** instead builds the release binaries into `server/` and, by
+setting `MIXLS_USE_BUNDLED=1`, runs them as the packaged extension would. A binary left in `server/`
 is otherwise ignored during development.
 
-Set `language-mixal.server.path` to run some other server binary; it takes precedence over both.
+Set `language-mixal.server.path` or `language-mixal.debugAdapter.path` to run some other binary; it
+takes precedence over both.
 
 ## Packaging
 
@@ -29,7 +31,7 @@ npm ci
 npm run package
 ```
 
-This builds `mixls` in release mode, copies it to `server/` and writes
+This builds `mixls` and `mixdap` in release mode, copies them to `server/` and writes
 `language-mixal-<target>-<version>.vsix` for the machine it runs on. To build for another platform,
 name it:
 
@@ -51,18 +53,19 @@ executable permission.
 
 ## Tests
 
-`npm run test:unit` compiles the extension and runs the unit tests (how the server is found).
-The server's own tests are `cargo test -p mixls`.
+`npm run test:unit` compiles the extension and runs the unit tests (how the binaries are found, and
+the paths given to the debug adapter). The binaries' own tests are `cargo test -p mixls -p mixdap`.
 
-The integration tests in `src/test/` run the extension and the debug server inside VS Code, started
-by `src/test/runTest.ts`. VS Code is downloaded into `.vscode-test/` on the first run:
+The integration tests in `src/test/` run the extension, the debug builds of the server and the debug
+adapter inside VS Code, started by `src/test/runTest.ts`. They check diagnostics and debug
+`primes.mixal`. VS Code is downloaded into `.vscode-test/` on the first run:
 
 ```sh
-cargo build -p mixls
+cargo build -p mixls -p mixdap
 npm test
 ```
 
-To debug them, build the extension and server, then start the **Extension Tests** launch
+To debug them, build the extension and both binaries, then start the **Extension Tests** launch
 configuration.
 
 On Linux they need a display (use `xvfb-run -a` without one) and VS Code's system libraries, such as

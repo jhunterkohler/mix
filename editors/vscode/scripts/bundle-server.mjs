@@ -1,10 +1,10 @@
-// Builds the language server in release mode and copies it into `server/`, where
-// the extension looks for it. `package.mjs` runs it before `vsce package`.
+// Builds the language server and debug adapter in release mode and copies them
+// into `server/`, where the extension looks for them. `package.mjs` runs it before `vsce package`.
 //
 //   node scripts/bundle-server.mjs [--target <vscode target>] [--profile <cargo profile>]
 //
 // The target is a VS Code platform such as `linux-x64` (see `vsce package --help`). Without one
-// the server is built for the machine running the script.
+// they are built for the machine running the script.
 //
 // Linux targets link musl statically, so they do not depend on the user's glibc version.
 
@@ -48,13 +48,12 @@ if (target && !rustTarget) {
 const windows = target
     ? target.startsWith("win32")
     : process.platform === "win32";
-const exe = windows ? "mixls.exe" : "mixls";
+const binaries = ["mixls", "mixdap"];
 
 const cargoArgs = [
     "build",
     "--locked",
-    "--package",
-    "mixls",
+    ...binaries.flatMap((binary) => ["--package", binary]),
     "--profile",
     profile,
 ];
@@ -87,20 +86,25 @@ const targetDir = JSON.parse(metadata.stdout).target_directory;
 
 // `--profile dev` writes to `debug`; every other profile uses its own name.
 const profileDir = profile === "dev" ? "debug" : profile;
-const built = join(
+const builtDir = join(
     targetDir,
     ...(rustTarget ? [rustTarget] : []),
-    profileDir,
-    exe
+    profileDir
 );
 const destDir = join(extensionDir, "server");
 
 rmSync(destDir, { recursive: true, force: true });
 mkdirSync(destDir, { recursive: true });
-copyFileSync(built, join(destDir, exe));
 
-if (!windows) {
-    chmodSync(join(destDir, exe), 0o755);
+for (const binary of binaries) {
+    const exe = windows ? `${binary}.exe` : binary;
+    const built = join(builtDir, exe);
+
+    copyFileSync(built, join(destDir, exe));
+
+    if (!windows) {
+        chmodSync(join(destDir, exe), 0o755);
+    }
+
+    console.log(`Bundled ${built} -> server/${exe}`);
 }
-
-console.log(`Bundled ${built} -> server/${exe}`);

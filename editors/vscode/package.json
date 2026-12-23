@@ -9,16 +9,21 @@
     "capabilities": {
         "untrustedWorkspaces": {
             "supported": "limited",
-            "description": "The language server settings are ignored until the workspace is trusted.",
+            "description": "The language server and debug adapter settings are ignored until the workspace is trusted.",
             "restrictedConfigurations": [
                 "language-mixal.server.path",
                 "language-mixal.server.args",
-                "language-mixal.server.env"
+                "language-mixal.server.env",
+                "language-mixal.debugAdapter.path"
             ]
         }
     },
     "categories": [
-        "Programming Languages"
+        "Programming Languages",
+        "Debuggers"
+    ],
+    "activationEvents": [
+        "onDebugResolve:mixal"
     ],
     "contributes": {
         "commands": [
@@ -26,8 +31,27 @@
                 "command": "language-mixal.restartServer",
                 "title": "Restart Server",
                 "category": "MIXAL"
+            },
+            {
+                "command": "language-mixal.debugFile",
+                "title": "Debug MIXAL File",
+                "icon": "$(debug-alt)"
             }
         ],
+        "menus": {
+            "commandPalette": [
+                {
+                    "command": "language-mixal.debugFile",
+                    "when": "editorLangId == mixal"
+                }
+            ],
+            "editor/title/run": [
+                {
+                    "command": "language-mixal.debugFile",
+                    "when": "resourceLangId == mixal"
+                }
+            ]
+        },
         "languages": [
             {
                 "id": "mixal",
@@ -46,6 +70,110 @@
                 "language": "mixal",
                 "scopeName": "text.mixal",
                 "path": "./syntaxes/mixal.tmLanguage.json"
+            }
+        ],
+        "breakpoints": [
+            {
+                "language": "mixal"
+            }
+        ],
+        "debuggers": [
+            {
+                "type": "mixal",
+                "label": "MIX Debugger",
+                "languages": [
+                    "mixal"
+                ],
+                "configurationAttributes": {
+                    "launch": {
+                        "required": [
+                            "program"
+                        ],
+                        "properties": {
+                            "program": {
+                                "type": "string",
+                                "description": "The MIXAL source or assembled `.mix` file to debug. A relative path is resolved against the workspace folder.",
+                                "default": "${file}"
+                            },
+                            "stopOnEntry": {
+                                "type": "boolean",
+                                "description": "Stop at the program's entry point.",
+                                "default": false
+                            },
+                            "devices": {
+                                "type": "object",
+                                "description": "Files for device units, by unit number (0-20) or name (`tape0`-`tape7`, `disk0`-`disk7`, `cards`, `punch`, `printer`, `term`, `paper`). An output file is emptied first; tape, disk and paper tape files are created if missing. Without a file, the printer writes to the debug console, and the terminal reads from it and writes to it. Relative paths are resolved against the workspace folder.",
+                                "additionalProperties": {
+                                    "type": "string"
+                                },
+                                "default": {}
+                            },
+                            "ioLatency": {
+                                "type": "object",
+                                "description": "Make every operation of one kind of device take this many units of time. Overrides `realisticIo`.",
+                                "properties": {
+                                    "tape": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                    },
+                                    "disk": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                    },
+                                    "cards": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                    },
+                                    "punch": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                    },
+                                    "printer": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                    },
+                                    "term": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                    },
+                                    "paper": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                    }
+                                },
+                                "additionalProperties": false,
+                                "default": {}
+                            },
+                            "realisticIo": {
+                                "type": "boolean",
+                                "description": "Make devices take about as long as real ones.",
+                                "default": false
+                            }
+                        }
+                    }
+                },
+                "initialConfigurations": [
+                    {
+                        "type": "mixal",
+                        "request": "launch",
+                        "name": "Debug MIXAL File",
+                        "program": "${file}",
+                        "stopOnEntry": false
+                    }
+                ],
+                "configurationSnippets": [
+                    {
+                        "label": "MIX Debugger: Launch",
+                        "description": "Debug a MIXAL program.",
+                        "body": {
+                            "type": "mixal",
+                            "request": "launch",
+                            "name": "Debug MIXAL File",
+                            "program": "^\"\\${file}\"",
+                            "stopOnEntry": false
+                        }
+                    }
+                ]
             }
         ],
         "configuration": [
@@ -78,6 +206,20 @@
                             "type": "string"
                         },
                         "markdownDescription": "Arguments to pass to mixls."
+                    }
+                }
+            },
+            {
+                "title": "Debugger",
+                "properties": {
+                    "language-mixal.debugAdapter.path": {
+                        "type": [
+                            "null",
+                            "string"
+                        ],
+                        "scope": "machine-overridable",
+                        "default": null,
+                        "markdownDescription": "Path to mixdap executable. (Defaults to bundled binary.)"
                     }
                 }
             },

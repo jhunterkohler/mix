@@ -12,6 +12,7 @@ import {
     LanguageClientOptions,
     ServerOptions,
 } from "vscode-languageclient/node";
+import { registerDebugging } from "./debug";
 import { findServer } from "./server";
 
 const SECTION = "language-mixal";
@@ -27,6 +28,7 @@ export async function activate(ctx: ExtensionContext) {
         output,
         commands.registerCommand(`${SECTION}.restartServer`, () => restart(ctx))
     );
+    registerDebugging(ctx);
 
     await restart(ctx);
 }
@@ -64,7 +66,7 @@ async function stop() {
 
 async function start(ctx: ExtensionContext) {
     const config = workspace.getConfiguration(SECTION);
-    const server = findServer({
+    const server = findServer("mixls", {
         configured: config.get<string | null>("server.path"),
         extensionPath: ctx.extensionPath,
         development: ctx.extensionMode !== ExtensionMode.Production,
