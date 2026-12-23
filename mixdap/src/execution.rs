@@ -142,7 +142,8 @@ impl<W: Write> Session<W> {
             }
             Stop::ConditionError { id, error } => {
                 self.drain_output()?;
-                let message = format!("the condition of breakpoint {} failed: {error}", id.0);
+                let id_shown = self.breakpoints.client_id(id);
+                let message = format!("the condition of breakpoint {id_shown} failed: {error}");
                 self.output("console", &format!("{message}\n"))?;
                 self.stopped_by("breakpoint", Some(&message), &[id])
             }
@@ -163,7 +164,7 @@ impl<W: Write> Session<W> {
             for change in &hit.changes {
                 let text = format!(
                     "breakpoint {}: {} was {}, is {}\n",
-                    hit.id.0,
+                    self.breakpoints.client_id(hit.id),
                     change.target,
                     show(change.old),
                     show(change.new)

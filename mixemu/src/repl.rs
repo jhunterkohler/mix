@@ -1,13 +1,15 @@
 //! `mixemu debug`: reading commands and carrying them out.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, IsTerminal};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::Context;
+use clap::ColorChoice;
 use mixlib::asm::Program;
 use mixlib::debug::{
     Access, BreakpointId, BreakpointSpec, Debugger, Expression, HitCondition, Location, Options,
@@ -22,6 +24,7 @@ use rustyline::error::ReadlineError;
 
 use crate::cli::{self, DebugOptions};
 use crate::command::{self, Command, HELP, Info, Target};
+use crate::load;
 use crate::run::{Exit, Fetched, Recorder};
 use crate::show::{self, Kind};
 
@@ -63,6 +66,9 @@ pub fn main(
     let terminal_file =
         options.devices.devices.iter().any(|(unit, _)| *unit == DeviceUnit::Terminal);
     let mut session = Session {
+        path: options.program.clone(),
+        loaded: fs::read(&options.program).ok(),
+        colors: options.colors,
         recorder: Recorder::new(&program, options.trace, options.profile),
         debugger: Debugger::new(emulator, program, source),
         input: (!terminal_file).then_some(input),
@@ -215,6 +221,12 @@ enum End {
 }
 
 struct Session {
+    /// The program's file.
+    path: PathBuf,
+    /// What the file held when the program was loaded from it, if it could be read.
+    loaded: Option<Vec<u8>>,
+    /// Whether assembly errors are in colour.
+    colors: ColorChoice,
     debugger: Debugger,
     /// The terminal's input, unless it reads a file.
     input: Option<InputQueue>,
@@ -242,6 +254,7 @@ impl Session {
             }
             Command::Run => {
                 self.flush();
+                self.reload_if_changed();
                 self.rebase_ignores();
                 // Lines typed for the last run are not for this one, which may also be given
                 // input after the last run's ended.
@@ -516,6 +529,30 @@ impl Session {
         match value.and_then(|value| show::value(value, None)) {
             Ok(value) => format!("{number}: {expression} = {value}"),
             Err(error) => format!("{number}: {expression}: {error}"),
+        }
+    }
+
+    /// Loads the program again if its file has changed since it was loaded, as `run` does,
+    /// resolving the code breakpoints again. If the file cannot be loaded, says why and keeps the
+    /// program there is, to try again at the next `run`.
+    fn reload_if_changed(&mut self) {
+        let Ok(contents) = fs::read(&self.path) else { return };
+        if self.loaded.as_ref() == Some(&contents) {
+            return;
+        }
+
+        match load::program(&self.path, &load::renderer(self.colors)) {
+            Ok((program, source)) => {
+                println!("'{}' has changed; loaded it again.", self.path.display());
+                for (breakpoint, error) in self.debugger.reload(program, source) {
+                    println!("Deleted breakpoint {}: {error}", breakpoint.id.0);
+                    self.kinds.remove(&breakpoint.id);
+                }
+                self.recorder.reload(self.debugger.program());
+                self.loaded = Some(contents);
+                self.list_next = None;
+            }
+            Err(error) => eprintln!("error: {error:#}; keeping the program loaded before"),
         }
     }
 

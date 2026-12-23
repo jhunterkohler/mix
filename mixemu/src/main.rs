@@ -1,11 +1,9 @@
 #![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 
-use std::io::{IsTerminal, stderr};
 use std::process::ExitCode;
 
-use annotate_snippets::Renderer;
 use clap::error::ErrorKind;
-use clap::{ColorChoice, CommandFactory, Parser};
+use clap::{CommandFactory, Parser};
 use human_panic::setup_panic;
 use mixlib::asm::Program;
 use mixlib::dev::InputQueue;
@@ -21,14 +19,6 @@ mod repl;
 mod run;
 mod show;
 
-fn renderer(colors: ColorChoice) -> Renderer {
-    match colors {
-        ColorChoice::Auto if stderr().is_terminal() => Renderer::styled(),
-        ColorChoice::Auto | ColorChoice::Never => Renderer::plain(),
-        ColorChoice::Always => Renderer::styled(),
-    }
-}
-
 /// Loads the program and makes an emulator with the devices asked for, which the program is not
 /// yet loaded into.
 fn load(
@@ -39,8 +29,8 @@ fn load(
         Cli::command().error(ErrorKind::ArgumentConflict, message).exit();
     }
 
-    let (program, source) =
-        load::program(&options.program, &renderer(options.colors)).map_err(|error| {
+    let (program, source) = load::program(&options.program, &load::renderer(options.colors))
+        .map_err(|error| {
             eprintln!("error: {error:#}");
             ExitCode::from(Exit::Load)
         })?;

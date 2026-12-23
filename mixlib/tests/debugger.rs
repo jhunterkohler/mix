@@ -424,6 +424,38 @@ fn restart_keeps_breakpoints_and_zeroes_hits() {
 }
 
 #[test]
+fn reload_resolves_the_breakpoints_again() {
+    let old = "* OLD\n ORIG 3000\nSTART NOP\n NOP\nLATER NOP\n HLT\n END START\n";
+    let new = "* NEW\n* LONGER\n ORIG 3000\nSTART NOP\n HLT\n END START\n";
+    let mut debugger = debugger(old);
+    let line = add(&mut debugger, "4");
+    let label = add(&mut debugger, "LATER");
+    let by_address =
+        add_with(&mut debugger, "*3003", Options { temporary: true, ..Options::default() });
+    assert_eq!(fired(resume(&mut debugger)), [line]);
+    assert_eq!(location(&debugger), 3001);
+
+    let removed = debugger.reload(assembled(new), Some(new.to_owned()));
+    let removed: Vec<_> =
+        removed.into_iter().map(|(breakpoint, error)| (breakpoint.id, error)).collect();
+    let undefined = ResolveError::UndefinedLabel("LATER".parse().unwrap());
+    assert_eq!(removed, [(label, undefined)]);
+
+    assert_eq!(debugger.source(), Some(new));
+    assert_eq!(debugger.line_of(address(3001)), Some(5));
+    assert_eq!(location(&debugger), 3000);
+    assert_eq!(debugger.instructions(), 0);
+    let ids: Vec<_> = debugger.breakpoints().map(|breakpoint| breakpoint.id).collect();
+    assert_eq!(ids, [line, by_address]);
+    assert_eq!(debugger.breakpoint(line).unwrap().resolved, Some(resolved(3000, 4)));
+    assert_eq!(hits(&debugger, line), 0);
+    assert!(debugger.breakpoint(by_address).unwrap().options.temporary);
+
+    assert_eq!(fired(resume(&mut debugger)), [line]);
+    assert_eq!(resume(&mut debugger), Stop::Halted);
+}
+
+#[test]
 fn a_rewritten_word_still_breaks() {
     let mut debugger =
         debugger(" ORIG 3000\nSTART JMP SUB\n HLT\nSUB STJ EXIT\n NOP\nEXIT JMP *\n END START\n");

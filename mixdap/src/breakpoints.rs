@@ -2,10 +2,12 @@
 //! `setInstructionBreakpoints`, `dataBreakpointInfo`, `setDataBreakpoints` and
 //! `setExceptionBreakpoints`.
 //!
-//! Each request of the client replaces all the breakpoints of its kind. The ids the client sees
-//! are those of [`mixlib::debug`].
+//! Each request of the client replaces all the breakpoints of its kind, or for lines, those of
+//! its file. The client knows each breakpoint by an id of its own, even one that could not be set,
+//! so that it can be told when loading the program again changes it.
 
-use std::io::Write;
+use std::io::{self, Write};
+use std::path::Path;
 
 use mixlib::asm::SourceMapKind;
 use mixlib::debug::{
@@ -16,7 +18,7 @@ use mixlib::mem::{MemoryAddress, MemoryRange};
 use serde_json::{Map, Value, json};
 
 use crate::inspect::Container;
-use crate::session::{Session, parse_hex};
+use crate::session::{Session, SourceFile, parse_hex};
 
 /// What a breakpoint was set as, which is what the client is told stopped the program.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,27 +41,55 @@ impl Kind {
     }
 }
 
+/// A breakpoint the client set.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Set {
+    /// What the client knows it by, which stays when the program is loaded again.
+    id: i64,
+    kind: Kind,
+    /// The `source` of the request that set it, for a line breakpoint.
+    source: Value,
+    /// The breakpoint as the client gave it.
+    given: Value,
+    /// The breakpoint added to the debugger, if it could be added.
+    added: Option<BreakpointId>,
+    /// What the client was last told of it.
+    shown: Value,
+}
+
 /// The breakpoints the client has set.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Breakpoints {
-    /// The breakpoints added to the debugger, and what kind each is.
-    kinds: Vec<(BreakpointId, Kind)>,
+    /// In the order they were set.
+    set: Vec<Set>,
+    /// The id of the last breakpoint set.
+    last_id: i64,
     /// Whether a fault stops the program, as the `fault` filter says.
     pub faults: bool,
 }
 
 impl Default for Breakpoints {
     fn default() -> Self {
-        Self { kinds: Vec::new(), faults: true }
+        Self { set: Vec::new(), last_id: 0, faults: true }
     }
 }
 
 impl Breakpoints {
+    /// The breakpoint that the debugger has as `id`.
+    fn added(&self, id: BreakpointId) -> Option<&Set> {
+        self.set.iter().find(|set| set.added == Some(id))
+    }
+
     /// The reason to give for a stop at these breakpoints: that of the first.
     pub fn reason(&self, ids: &[BreakpointId]) -> &'static str {
-        let kind = ids.first().and_then(|id| self.kinds.iter().find(|(added, _)| added == id));
+        let set = ids.first().and_then(|&id| self.added(id));
 
-        kind.map_or("breakpoint", |&(_, kind)| kind.reason())
+        set.map_or("breakpoint", |set| set.kind.reason())
+    }
+
+    /// What the client knows a breakpoint of the debugger by.
+    pub fn client_id(&self, id: BreakpointId) -> i64 {
+        self.added(id).map_or(i64::from(id.0), |set| set.id)
     }
 }
 
@@ -71,6 +101,14 @@ fn unverified(message: impl Into<String>) -> Value {
 /// The breakpoints a request lists.
 fn listed(arguments: &Value) -> &[Value] {
     arguments["breakpoints"].as_array().map_or(&[], Vec::as_slice)
+}
+
+/// Whether two `Source`s from the client name the same file, however its path is spelled.
+fn same_file(one: &Value, other: &Value) -> bool {
+    match (one["path"].as_str(), other["path"].as_str()) {
+        (Some(one), Some(other)) => SourceFile::new(Path::new(one)).is(Path::new(other)),
+        _ => one == other,
+    }
 }
 
 /// Reads the condition, hit condition and log message the client gave a breakpoint.
@@ -94,48 +132,133 @@ fn options(breakpoint: &Value) -> Result<Options, String> {
 }
 
 impl<W: Write> Session<W> {
-    /// Removes the breakpoints of a kind.
-    fn clear(&mut self, kind: Kind) -> Result<(), String> {
+    /// Removes the breakpoints that `which` picks.
+    fn clear(&mut self, which: impl Fn(&Set) -> bool) -> Result<(), String> {
         let debugger = self.debugger.as_mut().ok_or("no program has been launched")?;
 
-        self.breakpoints.kinds.retain(|&(id, added)| {
-            if added == kind {
+        self.breakpoints.set.retain(|set| {
+            let remove = which(set);
+            if remove && let Some(id) = set.added {
                 debugger.remove(id);
             }
-            added != kind
+            !remove
         });
         Ok(())
     }
 
-    /// Adds a breakpoint, returning what the client is to be told of it.
+    /// Sets the breakpoints a request lists, of a kind and from `source` for line breakpoints,
+    /// returning the response.
+    fn set_all(&mut self, kind: Kind, source: &Value, arguments: &Value) -> Result<Value, String> {
+        let mut shown = Vec::new();
+
+        for given in listed(arguments) {
+            self.breakpoints.last_id += 1;
+            let id = self.breakpoints.last_id;
+            let (added, told) = self.add(id, kind, source, given)?;
+            shown.push(told.clone());
+            let (source, given) = (source.clone(), given.clone());
+            self.breakpoints.set.push(Set { id, kind, source, given, added, shown: told });
+        }
+        Ok(json!({ "breakpoints": shown }))
+    }
+
+    /// Sets the client's breakpoints again after the program was loaded again into a new
+    /// debugger, telling the client of each that has changed.
+    pub(crate) fn set_again(&mut self) -> io::Result<()> {
+        for set in std::mem::take(&mut self.breakpoints.set) {
+            let Ok((added, shown)) = self.add(set.id, set.kind, &set.source, &set.given) else {
+                continue;
+            };
+
+            if shown != set.shown {
+                self.event("breakpoint", json!({ "reason": "changed", "breakpoint": shown }))?;
+            }
+            self.breakpoints.set.push(Set { added, shown, ..set });
+        }
+        Ok(())
+    }
+
+    /// Adds a breakpoint the client gave to the debugger, if it can be, returning it and what the
+    /// client is to be told of it as `id`.
     fn add(
         &mut self,
+        id: i64,
         kind: Kind,
-        spec: Result<BreakpointSpec, String>,
-        breakpoint: &Value,
-    ) -> Result<Value, String> {
-        if self.options.no_debug {
-            return Ok(unverified("breakpoints are off when running without debugging"));
-        }
-        let (spec, options) = match spec.and_then(|spec| Ok((spec, options(breakpoint)?))) {
-            Ok(added) => added,
-            Err(message) => return Ok(unverified(message)),
+        source: &Value,
+        given: &Value,
+    ) -> Result<(Option<BreakpointId>, Value), String> {
+        let added = if self.options.no_debug {
+            Err("breakpoints are off when running without debugging".to_owned())
+        } else {
+            match self.spec(kind, source, given)?.and_then(|spec| Ok((spec, options(given)?))) {
+                Ok((spec, options)) => {
+                    self.debugger_mut()?.add(spec, options).map_err(|error| error.to_string())
+                }
+                Err(message) => Err(message),
+            }
         };
-
-        let id = match self.debugger_mut()?.add(spec, options) {
-            Ok(id) => id,
-            Err(error) => return Ok(unverified(error.to_string())),
-        };
-        self.breakpoints.kinds.push((id, kind));
 
         let mut shown = Map::new();
-        shown.insert("id".into(), id.0.into());
-        shown.insert("verified".into(), true.into());
-        let resolved = self.debugger()?.breakpoint(id).and_then(|breakpoint| breakpoint.resolved);
-        if let Some(resolved) = resolved {
-            shown.extend(self.place(resolved.address));
+        shown.insert("id".into(), id.into());
+        shown.insert("verified".into(), added.is_ok().into());
+        match added {
+            Ok(added) => {
+                let breakpoint = self.debugger()?.breakpoint(added);
+                if let Some(resolved) = breakpoint.and_then(|breakpoint| breakpoint.resolved) {
+                    shown.extend(self.place(resolved.address));
+                }
+                Ok((Some(added), Value::Object(shown)))
+            }
+            Err(message) => {
+                shown.insert("message".into(), message.into());
+                Ok((None, Value::Object(shown)))
+            }
         }
-        Ok(Value::Object(shown))
+    }
+
+    /// What a breakpoint the client gave stops on, or why it cannot be set. Fails if there is no
+    /// program.
+    fn spec(
+        &self,
+        kind: Kind,
+        source: &Value,
+        given: &Value,
+    ) -> Result<Result<BreakpointSpec, String>, String> {
+        Ok(match kind {
+            Kind::Line => {
+                match (self.lines_unavailable(source)?, self.client.line_from(&given["line"])) {
+                    (Some(why), _) => Err(why.to_owned()),
+                    (None, Some(line)) => Ok(BreakpointSpec::Code(Location::Line(line))),
+                    (None, None) => Err("`line` must be a line".to_owned()),
+                }
+            }
+            Kind::Function => {
+                let name = given["name"].as_str().unwrap_or_default().trim();
+                name.parse::<Location>()
+                    .map(BreakpointSpec::Code)
+                    .map_err(|_| format!("`{name}` is not a MIXAL label"))
+            }
+            Kind::Instruction => {
+                let reference = given["instructionReference"].as_str().unwrap_or_default();
+                let offset = given["offset"].as_i64().unwrap_or(0);
+                parse_hex(reference)
+                    .and_then(|address| address.checked_add(offset))
+                    .and_then(|address| MemoryAddress::try_from(address).ok())
+                    .map(|address| BreakpointSpec::Code(Location::Address(address)))
+                    .ok_or_else(|| format!("`{reference}` and offset {offset} are not an address"))
+            }
+            Kind::Data => {
+                let data_id = given["dataId"].as_str().unwrap_or_default();
+                let place = self.debugger()?.place(data_id).map_err(|error| error.to_string());
+                let on = match given["accessType"].as_str() {
+                    None | Some("write") => Ok(Access::Write),
+                    Some("read") => Ok(Access::Read),
+                    Some("readWrite") => Ok(Access::ReadWrite),
+                    Some(other) => Err(format!("`{other}` is not an access type")),
+                };
+                place.and_then(|place| watch(place, on?))
+            }
+        })
     }
 
     /// Why no line of `source` can hold a breakpoint, if none can.
@@ -153,24 +276,13 @@ impl<W: Write> Session<W> {
 
     /// Replaces the line breakpoints of a source.
     ///
-    /// The client sends one for each file with breakpoints, so one for any other file changes
-    /// nothing: its breakpoints are all unverified.
+    /// The client sends one for each file with breakpoints. Those of a file that is not the
+    /// program's source are all unverified, but are kept in case a restart makes it the program.
     pub(crate) fn set_breakpoints(&mut self, arguments: &Value) -> Result<Value, String> {
-        let unavailable = self.lines_unavailable(&arguments["source"])?;
-        if self.is_program_source(&arguments["source"]) {
-            self.clear(Kind::Line)?;
-        }
+        let source = &arguments["source"];
 
-        let mut shown = Vec::new();
-        for breakpoint in listed(arguments) {
-            let spec = match (unavailable, self.client.line_from(&breakpoint["line"])) {
-                (Some(why), _) => Err(why.to_owned()),
-                (None, Some(line)) => Ok(BreakpointSpec::Code(Location::Line(line))),
-                (None, None) => Err("`line` must be a line".to_owned()),
-            };
-            shown.push(self.add(Kind::Line, spec, breakpoint)?);
-        }
-        Ok(json!({ "breakpoints": shown }))
+        self.clear(|set| set.kind == Kind::Line && same_file(&set.source, source))?;
+        self.set_all(Kind::Line, source, arguments)
     }
 
     /// The lines from `line` to `endLine` that hold instructions.
@@ -204,18 +316,8 @@ impl<W: Write> Session<W> {
 
     /// Replaces the breakpoints on labels, or on any other location `mixemu` takes.
     pub(crate) fn set_function_breakpoints(&mut self, arguments: &Value) -> Result<Value, String> {
-        self.clear(Kind::Function)?;
-
-        let mut shown = Vec::new();
-        for breakpoint in listed(arguments) {
-            let name = breakpoint["name"].as_str().unwrap_or_default().trim();
-            let spec = name
-                .parse::<Location>()
-                .map(BreakpointSpec::Code)
-                .map_err(|_| format!("`{name}` is not a MIXAL label"));
-            shown.push(self.add(Kind::Function, spec, breakpoint)?);
-        }
-        Ok(json!({ "breakpoints": shown }))
+        self.clear(|set| set.kind == Kind::Function)?;
+        self.set_all(Kind::Function, &Value::Null, arguments)
     }
 
     /// Replaces the breakpoints on addresses.
@@ -223,20 +325,8 @@ impl<W: Write> Session<W> {
         &mut self,
         arguments: &Value,
     ) -> Result<Value, String> {
-        self.clear(Kind::Instruction)?;
-
-        let mut shown = Vec::new();
-        for breakpoint in listed(arguments) {
-            let reference = breakpoint["instructionReference"].as_str().unwrap_or_default();
-            let offset = breakpoint["offset"].as_i64().unwrap_or(0);
-            let spec = parse_hex(reference)
-                .and_then(|address| address.checked_add(offset))
-                .and_then(|address| MemoryAddress::try_from(address).ok())
-                .map(|address| BreakpointSpec::Code(Location::Address(address)))
-                .ok_or_else(|| format!("`{reference}` and offset {offset} are not an address"));
-            shown.push(self.add(Kind::Instruction, spec, breakpoint)?);
-        }
-        Ok(json!({ "breakpoints": shown }))
+        self.clear(|set| set.kind == Kind::Instruction)?;
+        self.set_all(Kind::Instruction, &Value::Null, arguments)
     }
 
     /// Says whether a variable, or what an expression names, can be watched.
@@ -289,22 +379,8 @@ impl<W: Write> Session<W> {
 
     /// Replaces the watchpoints.
     pub(crate) fn set_data_breakpoints(&mut self, arguments: &Value) -> Result<Value, String> {
-        self.clear(Kind::Data)?;
-
-        let mut shown = Vec::new();
-        for breakpoint in listed(arguments) {
-            let data_id = breakpoint["dataId"].as_str().unwrap_or_default();
-            let place = self.debugger()?.place(data_id).map_err(|error| error.to_string());
-            let on = match breakpoint["accessType"].as_str() {
-                None | Some("write") => Ok(Access::Write),
-                Some("read") => Ok(Access::Read),
-                Some("readWrite") => Ok(Access::ReadWrite),
-                Some(other) => Err(format!("`{other}` is not an access type")),
-            };
-            let spec = place.and_then(|place| watch(place, on?));
-            shown.push(self.add(Kind::Data, spec, breakpoint)?);
-        }
-        Ok(json!({ "breakpoints": shown }))
+        self.clear(|set| set.kind == Kind::Data)?;
+        self.set_all(Kind::Data, &Value::Null, arguments)
     }
 
     /// Sets whether faults stop the program.

@@ -1,7 +1,12 @@
 //! `mixemu debug`, driven by scripts.
 
 use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
+use std::process::{Child, ChildStdin, ExitStatus, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::thread::{self, sleep};
+use std::time::{Duration, Instant};
 
 use assert_cmd::Command;
 use assert_cmd::assert::Assert;
@@ -97,6 +102,87 @@ fn stderr(assert: &Assert) -> String {
 /// Lines joined, each ending with a newline.
 fn lines(lines: &[impl AsRef<str>]) -> String {
     lines.iter().flat_map(|line| [line.as_ref(), "\n"]).collect()
+}
+
+/// How long to wait for any one thing `mixemu` is to do.
+const TIMEOUT: Duration = Duration::from_secs(10);
+
+/// `mixemu debug --batch` with commands written as it runs, and its output read as it comes.
+struct Interactive {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    lines: Receiver<String>,
+    /// The lines of stdout read so far.
+    stdout: Vec<String>,
+}
+
+impl Interactive {
+    fn spawn(ws: &Workspace, program: &str) -> Self {
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_mixemu"))
+            .current_dir(ws.dir.path())
+            .args(["debug", "--colors", "never", "--batch", program])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        let (sender, lines) = mpsc::channel();
+        thread::spawn(move || {
+            for line in stdout.lines() {
+                if sender.send(line.unwrap()).is_err() {
+                    break;
+                }
+            }
+        });
+
+        Self { stdin: child.stdin.take(), child, lines, stdout: Vec::new() }
+    }
+
+    fn send(&mut self, commands: &str) {
+        let stdin = self.stdin.as_mut().unwrap();
+        stdin.write_all(commands.as_bytes()).unwrap();
+        stdin.flush().unwrap();
+    }
+
+    /// Waits for a line of stdout that contains `text`.
+    #[track_caller]
+    fn wait_for(&mut self, text: &str) {
+        let deadline = Instant::now() + TIMEOUT;
+
+        while !self.stdout.iter().any(|line| line.contains(text)) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let line = self.lines.recv_timeout(left);
+            let line =
+                line.unwrap_or_else(|_| panic!("no line with {text:?} in {:#?}", self.stdout));
+            self.stdout.push(line);
+        }
+    }
+
+    /// Waits for `mixemu` to exit, doing `meanwhile` every so often until it does. Returns its
+    /// stdout, its stderr and how it exited.
+    fn finish(mut self, mut meanwhile: impl FnMut(u32)) -> (String, String, ExitStatus) {
+        self.stdin = None;
+        let deadline = Instant::now() + TIMEOUT;
+
+        let status = loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                break status;
+            }
+            if Instant::now() > deadline {
+                self.child.kill().unwrap();
+                panic!("mixemu did not exit; stdout so far: {:#?}", self.stdout);
+            }
+            meanwhile(self.child.id());
+            sleep(Duration::from_millis(50));
+        };
+        // The reader ends at the end of stdout.
+        self.stdout.extend(self.lines.iter());
+        let mut stderr = String::new();
+        self.child.stderr.take().unwrap().read_to_string(&mut stderr).unwrap();
+
+        (lines(&self.stdout), stderr, status)
+    }
 }
 
 #[track_caller]
@@ -673,6 +759,89 @@ fn ctrl_c_interrupts_the_program() {
         lines(&[&hello, "Interrupted.", "line 3 (3001): LOOP     JMP  LOOP", "$ loc = 3001"]),
     );
     assert!(output.status.success());
+}
+
+/// Puts 1 in rA, then adds 1. `MID` is on line 4, at 3001.
+const OLD: &str = "* OLD
+         ORIG 3000
+START    ENTA 1
+MID      INCA 1
+         HLT
+         END  START
+";
+
+/// `OLD` edited: two lines longer, without `MID`, putting 5 in rA and adding 2.
+const NEW: &str = "* NEW
+* LONGER
+         ORIG 3000
+START    ENTA 5
+         INCA 2
+         HLT
+         END  START
+";
+
+#[test]
+fn run_loads_an_edited_program_again() {
+    let ws = Workspace::new();
+    ws.write("program.mixal", OLD);
+    let mut mixemu = Interactive::spawn(&ws, "program.mixal");
+    mixemu.send("b 5\nb MID\nr\np rA\n");
+    mixemu.wait_for("$ rA = 1");
+
+    ws.write("program.mixal", NEW);
+    mixemu.send("r\np rA\nc\nr\n");
+    let (stdout, stderr, status) = mixemu.finish(|_| {});
+
+    assert_eq!(
+        stdout,
+        lines(&[
+            "Breakpoint 1 at 3002: line 5",
+            "Breakpoint 2 at 3001: line 4",
+            "Breakpoint 2, line 4 (3001): MID      INCA 1",
+            "$ rA = 1",
+            "'program.mixal' has changed; loaded it again.",
+            "Deleted breakpoint 2: symbol MID is not defined",
+            "Breakpoint 1, line 5 (3001): INCA 2",
+            "$ rA = 5",
+            "Halted after 3 instructions, 12u.",
+            // Unchanged since, so not loaded again.
+            "Breakpoint 1, line 5 (3001): INCA 2",
+        ]),
+        "stderr: {stderr}"
+    );
+    assert!(!stderr.contains("error"), "{stderr}");
+    assert!(status.success());
+}
+
+#[test]
+fn run_keeps_the_program_if_the_edited_one_does_not_assemble() {
+    let ws = Workspace::new();
+    ws.write("program.mixal", OLD);
+    let mut mixemu = Interactive::spawn(&ws, "program.mixal");
+    mixemu.send("b MID\nr\n");
+    mixemu.wait_for("Breakpoint 1, line 4");
+
+    ws.write("program.mixal", "* BROKEN\n LDA 0+MISSING\n END 0\n");
+    mixemu.send("r\np rA\n");
+    let (stdout, stderr, status) = mixemu.finish(|_| {});
+
+    assert_eq!(
+        stdout,
+        lines(&[
+            "Breakpoint 1 at 3001: line 4",
+            "Breakpoint 1, line 4 (3001): MID      INCA 1",
+            "Breakpoint 1, line 4 (3001): MID      INCA 1",
+            "$ rA = 1",
+        ]),
+        "stderr: {stderr}"
+    );
+    assert!(stderr.contains("undefined symbol: `MISSING`"), "{stderr}");
+    assert!(
+        stderr.contains("error: could not finish assembly due to 1 error above; keeping the program loaded before"),
+        "{stderr}"
+    );
+    // A failed reload is not a failed command.
+    assert!(status.success());
 }
 
 #[test]

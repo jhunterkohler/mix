@@ -145,13 +145,7 @@ impl Debugger {
     /// local symbols on lines that put nothing in memory, and is not used for that if it does not
     /// [match](Program::matches_source) the program.
     pub fn new(emulator: Emulator, program: Program, source: Option<String>) -> Self {
-        let lines = program
-            .debug_info()
-            .source_map()
-            .iter()
-            .filter(|entry| entry.kind() != SourceMapKind::Generated)
-            .filter_map(|entry| Some((entry.address(), entry.line_no().checked_add(1)?)))
-            .collect();
+        let lines = lines(&program);
         let labels = stack::labels(&program);
 
         let mut debugger = Self {
@@ -188,12 +182,50 @@ impl Debugger {
         }
     }
 
+    /// Loads `program`, assembled from `source`, in place of the program being debugged, keeping
+    /// the emulator and its devices, and [restarts](Self::restart).
+    ///
+    /// The breakpoints are kept with their identifiers and options, but not their hit counts.
+    /// Code breakpoints are resolved again from their locations, as they would be if they were
+    /// added now: those that no longer resolve are removed, and returned with why.
+    pub fn reload(
+        &mut self,
+        program: Program,
+        source: Option<String>,
+    ) -> Vec<(Breakpoint, ResolveError)> {
+        self.lines = lines(&program);
+        self.labels = stack::labels(&program);
+        self.program = program;
+        self.source = source;
+        self.restart();
+
+        let mut removed = Vec::new();
+        for mut breakpoint in std::mem::take(&mut self.breakpoints) {
+            if let BreakpointSpec::Code(location) = &breakpoint.spec {
+                match self.resolve(location) {
+                    Ok(resolved) => breakpoint.resolved = Some(resolved),
+                    Err(error) => {
+                        removed.push((breakpoint, error));
+                        continue;
+                    }
+                }
+            }
+            self.breakpoints.push(breakpoint);
+        }
+        removed
+    }
+
     /// Returns the emulator running the program.
     pub fn emulator(&self) -> &Emulator {
         &self.emulator
     }
 
     /// Returns the emulator running the program, to be changed.
+    ///
+    /// Do not [`load`](Emulator::load) a program or [`reset`](Emulator::reset) the emulator
+    /// through it: the debugger would not know, so a breakpoint could fail to fire where it
+    /// thinks the program last stopped, and the call stack would keep the frames of the last run.
+    /// Use [`restart`](Self::restart) or [`reload`](Self::reload) instead.
     pub fn emulator_mut(&mut self) -> &mut Emulator {
         &mut self.emulator
     }
@@ -357,4 +389,15 @@ impl Debugger {
     fn current_address(&self) -> Option<MemoryAddress> {
         MemoryAddress::try_from(self.emulator.machine().location()).ok()
     }
+}
+
+/// The line, counting from 1, of each word that a line of `program`'s source put in memory.
+fn lines(program: &Program) -> FxHashMap<MemoryAddress, usize> {
+    program
+        .debug_info()
+        .source_map()
+        .iter()
+        .filter(|entry| entry.kind() != SourceMapKind::Generated)
+        .filter_map(|entry| Some((entry.address(), entry.line_no().checked_add(1)?)))
+        .collect()
 }

@@ -16,7 +16,7 @@ use serde_json::{Map, Value, json};
 
 use crate::breakpoints::Breakpoints;
 use crate::inspect::Container;
-use crate::lifecycle::Options;
+use crate::lifecycle::{Launch, Options};
 use crate::protocol::{self, ClientSettings, Request, THREAD_ID};
 use crate::transport::write_message;
 
@@ -84,6 +84,8 @@ pub struct Session<W: Write> {
     pub(crate) options: Options,
     /// The `launch` request, whose response waits for `configurationDone`.
     pub(crate) launch: Option<Request>,
+    /// What the program was last launched or restarted with.
+    pub(crate) launched: Option<Launch>,
     /// What the printer and the terminal write, unless they were given files.
     pub(crate) output: SharedBuffer,
     /// The lines typed at the terminal, unless it was given a file.
@@ -112,6 +114,7 @@ impl<W: Write> Session<W> {
             debugger: None,
             options: Options::default(),
             launch: None,
+            launched: None,
             output: SharedBuffer::default(),
             input: InputQueue::default(),
             source: None,
@@ -303,7 +306,8 @@ impl<W: Write> Session<W> {
             body["description"] = description.into();
         }
         if !ids.is_empty() {
-            body["hitBreakpointIds"] = ids.iter().map(|id| id.0).collect();
+            body["hitBreakpointIds"] =
+                ids.iter().map(|&id| self.breakpoints.client_id(id)).collect();
         }
         self.references.clear();
         self.event("stopped", body)

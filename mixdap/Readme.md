@@ -17,6 +17,11 @@ It speaks the protocol over stdin and stdout. A `launch` request takes these arg
 Without `devices`, only the line printer and the terminal are attached, and what they write appears
 in the debug console.
 
+A `restart` loads the program again from its file, assembling it again if it is MIXAL, so that an
+edited program is debugged as it now is. The breakpoints are set again, and the editor is told of
+each that has moved or changed. If the program no longer assembles, the restart fails, the errors
+appear in the debug console, and the program loaded before stays as it was.
+
 ### License
 
 This project is licensed under the MIT license [LICENSE](./LICENSE).

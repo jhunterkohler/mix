@@ -53,7 +53,7 @@ clears the line at the prompt.
 
 | Command (short form) | Does |
 |---|---|
-| `run` (`r`) | Load the program again and run it. |
+| `run` (`r`) | Load the program again and run it. If its file has changed, it is loaded from the file again, and the breakpoints that are no longer anywhere in it are deleted. |
 | `continue` (`c`) | Resume. |
 | `step [N]` (`s`) | Execute `N` instructions. |
 | `next [N]` (`n`) | Execute `N` instructions, running each call to its return. |

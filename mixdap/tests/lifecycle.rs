@@ -4,7 +4,7 @@ mod common;
 
 use std::fs;
 
-use common::{Client, example};
+use common::{Client, SUBROUTINE, example, program};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -271,6 +271,103 @@ fn restart_stops_on_entry_again() {
     let response = client.request("restart", json!({}));
     assert_eq!(response["success"], true, "{response}");
     assert_eq!(client.event("stopped")["reason"], "entry");
+}
+
+/// Sets the line breakpoints of `path`, returning what the response says of them.
+fn set_lines(client: &mut Client, path: &std::path::Path, breakpoints: &Value) -> Vec<Value> {
+    let body = client
+        .ok("setBreakpoints", json!({ "source": { "path": path }, "breakpoints": breakpoints }));
+    body["breakpoints"].as_array().expect("breakpoints").clone()
+}
+
+#[test]
+fn restart_assembles_an_edited_program_again() {
+    let dir = TempDir::new().unwrap();
+    let path = program(dir.path(), "prog.mixal", SUBROUTINE);
+    let mut client = Client::at_entry(&path);
+    // Line 4 is `INCA 1`, and line 11 is past the end.
+    let set = set_lines(&mut client, &path, &json!([{ "line": 4 }, { "line": 11 }]));
+    assert_eq!((&set[0]["verified"], &set[0]["line"]), (&json!(true), &json!(4)), "{set:?}");
+    assert_eq!(set[1]["verified"], false, "{set:?}");
+
+    // Line 4 is now `ORIG`, which moves its breakpoint to `SUB` on line 5, and line 11 is `HLT`.
+    fs::write(&path, format!("* ONE\n* TWO\n{SUBROUTINE}")).unwrap();
+    let response = client.request("restart", json!({}));
+    assert_eq!(response["success"], true, "{response}");
+
+    let mut changed = [client.event("breakpoint"), client.event("breakpoint")];
+    changed.sort_by_key(|event| event["breakpoint"]["id"].as_i64());
+    for (event, (old, line)) in changed.iter().zip(set.iter().zip([5, 11])) {
+        assert_eq!(event["reason"], "changed", "{event}");
+        let breakpoint = &event["breakpoint"];
+        assert_eq!(breakpoint["id"], old["id"], "{event}");
+        assert_eq!((&breakpoint["verified"], &breakpoint["line"]), (&json!(true), &json!(line)));
+    }
+    assert_eq!(changed[0]["breakpoint"]["instructionReference"], "0x0bb8");
+    assert_eq!(client.event("stopped")["reason"], "entry");
+    assert_eq!(client.line(), 8);
+
+    for (id, line) in [(&set[0]["id"], 5), (&set[0]["id"], 5), (&set[1]["id"], 11)] {
+        client.ok("continue", json!({ "threadId": 1 }));
+        let stopped = client.stopped();
+        assert_eq!(stopped["hitBreakpointIds"], json!([id]), "{stopped}");
+        assert_eq!(client.line(), line);
+    }
+}
+
+#[test]
+fn a_breakpoint_set_after_restarting_an_edited_program_is_on_its_new_line() {
+    let dir = TempDir::new().unwrap();
+    let path = program(dir.path(), "prog.mixal", SUBROUTINE);
+    let mut client = Client::at_entry(&path);
+
+    fs::write(&path, format!("* ONE\n* TWO\n{SUBROUTINE}")).unwrap();
+    assert_eq!(client.request("restart", json!({}))["success"], true);
+    assert_eq!(client.event("stopped")["reason"], "entry");
+    // `INCA 1`, at 3001.
+    let set = set_lines(&mut client, &path, &json!([{ "line": 6 }]));
+    assert_eq!((&set[0]["verified"], &set[0]["line"]), (&json!(true), &json!(6)), "{set:?}");
+    assert_eq!(set[0]["instructionReference"], "0x0bb9");
+
+    client.ok("continue", json!({ "threadId": 1 }));
+    assert_eq!(client.stopped()["reason"], "breakpoint");
+    assert_eq!(client.line(), 6);
+}
+
+#[test]
+fn restart_that_fails_to_assemble_keeps_the_program() {
+    let dir = TempDir::new().unwrap();
+    let path = program(dir.path(), "prog.mixal", SUBROUTINE);
+    let mut client = Client::at_entry(&path);
+
+    fs::write(&path, BAD).unwrap();
+    let response = client.request("restart", json!({}));
+    assert_eq!(response["success"], false, "{response}");
+    let message = response["message"].as_str().unwrap();
+    assert!(message.contains("could not finish assembly due to 1 error"), "{message}");
+    let output = client.event("output");
+    assert_eq!((&output["category"], &output["line"]), (&json!("stderr"), &json!(2)), "{output}");
+
+    // Still stopped at the entry of the program that was loaded.
+    assert_eq!(client.line(), 6);
+    client.ok("continue", json!({ "threadId": 1 }));
+    assert_eq!(client.event("exited")["exitCode"], 0);
+}
+
+#[test]
+fn restart_takes_new_launch_arguments() {
+    let dir = TempDir::new().unwrap();
+    let path = program(dir.path(), "prog.mixal", SUBROUTINE);
+    let mut client = Client::at_entry(&path);
+
+    let arguments = json!({ "arguments": { "program": path, "stopOnEntry": false } });
+    assert_eq!(client.request("restart", arguments)["success"], true);
+    assert_eq!(client.event("exited")["exitCode"], 0);
+    assert!(
+        client.log.iter().filter(|message| is_event(message, "stopped")).count() == 1,
+        "{:#?}",
+        client.log
+    );
 }
 
 #[test]

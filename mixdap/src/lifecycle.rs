@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use annotate_snippets::Renderer;
 use mixasm::load::Diagnostic;
+use mixlib::asm::Program;
 use mixlib::debug::{Debugger, Resume};
 use mixlib::dev::{Device, DeviceKind, DeviceUnit, LinePrinter, Terminal, open_file};
 use mixlib::emu::{Emulator, Timing};
@@ -25,7 +26,7 @@ pub struct Options {
 
 /// The arguments of `launch`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Launch {
+pub struct Launch {
     program: PathBuf,
     devices: Vec<(DeviceUnit, PathBuf)>,
     latencies: Vec<(DeviceKind, u64)>,
@@ -120,30 +121,32 @@ impl<W: Write> Session<W> {
             Err(message) => return self.fail(&request, message),
         };
 
-        let load = mixasm::load::program(&launch.program, &Renderer::plain());
-        for diagnostic in &load.diagnostics {
-            self.diagnostic(&launch.program, diagnostic)?;
-        }
-        let (program, source) = match load.result {
+        let (program, source) = match self.load(&launch.program)? {
             Ok(loaded) => loaded,
-            Err(error) => return self.fail(&request, format!("{error:#}")),
+            Err(message) => return self.fail(&request, message),
         };
         let emulator = match self.emulator(&launch) {
             Ok(emulator) => emulator,
             Err(message) => return self.fail(&request, message),
         };
 
-        // A `.mix` file names the source it was assembled from.
-        let source_path = if load_is_mix(&launch.program) {
-            program.debug_info().source_path().map(Path::to_owned)
-        } else {
-            Some(launch.program.clone())
-        };
-        self.source = source_path.as_deref().map(SourceFile::new);
+        self.source = source_file(&launch.program, &program);
         self.debugger = Some(Debugger::new(emulator, program, source));
         self.options = launch.options;
+        self.launched = Some(launch);
         self.launch = Some(request);
         self.event("initialized", Value::Null)
+    }
+
+    /// Assembles or decodes the program at `path`, sending the errors and warnings to the debug
+    /// console. Returns the program and its source, or why there is none.
+    fn load(&mut self, path: &Path) -> io::Result<Result<(Program, Option<String>), String>> {
+        let load = mixasm::load::program(path, &Renderer::plain());
+
+        for diagnostic in &load.diagnostics {
+            self.diagnostic(path, diagnostic)?;
+        }
+        Ok(load.result.map_err(|error| format!("{error:#}")))
     }
 
     /// Sends an assembly error or warning to the debug console, at its place in `path`.
@@ -204,14 +207,42 @@ impl<W: Write> Session<W> {
         }
     }
 
-    /// Loads the program again, keeping the devices and the options `launch` gave.
+    /// Loads the program again from its file, which is assembled again if it is MIXAL, with the
+    /// devices opened again. The request's `arguments`, if it has them, take the place of those
+    /// `launch` gave. The breakpoints are set again, and the client is told of each that changed.
+    ///
+    /// If the program cannot be loaded, the request fails and the program that was loaded stays
+    /// as it was.
     pub(crate) fn restart(&mut self, request: &Request) -> io::Result<()> {
-        let Some(debugger) = self.debugger.as_mut().filter(|_| self.launch.is_none()) else {
+        let launched = self.launched.as_ref().filter(|_| self.launch.is_none());
+        let Some(launched) = launched.cloned() else {
             return self.fail(request, "there is no program to restart yet");
         };
+        let launch = match request.arguments.get("arguments").filter(|given| !given.is_null()) {
+            Some(arguments) => match Launch::parse(arguments) {
+                Ok(launch) => launch,
+                Err(message) => return self.fail(request, message),
+            },
+            None => launched,
+        };
 
-        debugger.restart();
+        let (program, source) = match self.load(&launch.program)? {
+            Ok(loaded) => loaded,
+            Err(message) => return self.fail(request, message),
+        };
+        // Nothing the program wrote is lost, and its files are closed before they are opened again.
+        self.flush()?;
+        let emulator = match self.emulator(&launch) {
+            Ok(emulator) => emulator,
+            Err(message) => return self.fail(request, message),
+        };
+
+        self.source = source_file(&launch.program, &program);
+        self.debugger = Some(Debugger::new(emulator, program, source));
+        self.options = launch.options;
+        self.launched = Some(launch);
         self.forget_stop();
+        self.set_again()?;
         self.respond(request, Value::Null)?;
         self.begin()
     }
@@ -230,6 +261,16 @@ impl<W: Write> Session<W> {
         self.flush()?;
         self.stop_running();
         self.respond(request, Value::Null)
+    }
+}
+
+/// The file that the program loaded from `path` was assembled from: `path` itself, unless it is a
+/// `.mix` file, which names the file.
+fn source_file(path: &Path, program: &Program) -> Option<SourceFile> {
+    if load_is_mix(path) {
+        program.debug_info().source_path().map(SourceFile::new)
+    } else {
+        Some(SourceFile::new(path))
     }
 }
 

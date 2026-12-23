@@ -251,6 +251,15 @@ impl Recorder {
         }
     }
 
+    /// Follows `program` from now on, loaded in place of the one before. The profile starts again,
+    /// as the addresses in it were the old program's, but the counts go on.
+    pub fn reload(&mut self, program: &Program) {
+        self.lines = Lines::new(program);
+        if self.profile.is_some() {
+            self.profile = Some(Profile::new());
+        }
+    }
+
     /// Whether each instruction is to be given to [`executed`](Self::executed).
     pub fn per_instruction(&self) -> bool {
         self.trace || self.profile.is_some()
