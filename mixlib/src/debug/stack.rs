@@ -75,7 +75,8 @@ impl Debugger {
     /// [`RETURN_SKIP`] words after the return address if the jump is indexed, as `JMP 1,1` is with
     /// the return address in rI1, or is the word the `STJ` stored the return address in: these
     /// are how a subroutine with more than one exit returns past the word after the call. A
-    /// subroutine that returns any other way, as a coroutine can, leaves its frame until one below
+    /// A word that is an `STJ` is never one of those: a jump there is a call. A subroutine that
+    /// returns any other way, as a coroutine can, leaves its frame until one below
     /// it returns.
     pub fn call_stack(&self) -> &[Frame] {
         &self.stack.frames
@@ -144,6 +145,8 @@ impl Debugger {
     /// taken jump.
     fn arrive(&mut self, location: MemoryAddress, jumped: Option<(MemoryAddress, bool)>) {
         let memory = self.emulator.machine().memory();
+        let lands_on_stj = Instruction::try_from(memory[location])
+            .is_ok_and(|instruction| instruction.op() == Op::STJ);
         let returns = |frame: &Frame| {
             let Some(past) = location.to_usize().checked_sub(frame.return_address.to_usize())
             else {
@@ -157,7 +160,8 @@ impl Debugger {
                     == Some(site)
             };
 
-            past == 0 || past <= RETURN_SKIP && (indexed || from_exit())
+            // A jump to a subroutine's entry is a call, not a return past the call.
+            past == 0 || past <= RETURN_SKIP && !lands_on_stj && (indexed || from_exit())
         };
 
         if let Some(index) = self.stack.frames.iter().rposition(returns) {

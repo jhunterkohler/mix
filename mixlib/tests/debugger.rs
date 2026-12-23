@@ -1598,10 +1598,119 @@ fn returns_pop_frames() {
 fn jsj_does_not_push_a_frame() {
     let source = " ORIG 3000\nMAIN JSJ SUB\nSUB STJ 1F\n HLT\n1H JMP *\n END MAIN\n";
     let mut debugger = debugger(source);
+    // With rJ already the return address, only `JSJ` leaving it alone keeps the stack empty.
+    let registers = debugger.emulator_mut().machine_mut().registers_mut();
+    registers.set_reg_j(3001u16.try_into().unwrap());
 
     assert_eq!(run(&mut debugger, Resume::Step(1)), Stop::Step);
     assert_eq!(location(&debugger), 3001);
     assert_eq!(debugger.call_stack(), []);
+}
+
+#[test]
+fn an_indexed_call_just_past_a_return_address_keeps_the_caller() {
+    let source = "\
+* A calls B by an indexed jump
+         ORIG 3000
+MAIN     JMP  A
+         HLT
+B        STJ  BX
+BX       JMP  *
+A        STJ  AX
+         ENT1 B
+         JMP  0,1
+AX       JMP  *
+         END  MAIN
+";
+    let mut debugger = debugger(source);
+
+    assert_eq!(run(&mut debugger, Resume::Step(1)), Stop::Step);
+    assert_eq!(run(&mut debugger, Resume::Step(1)), Stop::Step);
+    assert_eq!(run(&mut debugger, Resume::Step(1)), Stop::Step);
+    assert_eq!(run(&mut debugger, Resume::Step(1)), Stop::Step);
+    assert_eq!(location(&debugger), 3002);
+    assert_eq!(debugger.call_stack(), [frame("A", 3004, 3000), frame("B", 3002, 3006)]);
+    assert_eq!(resume(&mut debugger), Stop::Halted);
+    assert_eq!(debugger.call_stack(), []);
+}
+
+#[test]
+fn a_conditional_jump_calls_only_when_taken() {
+    let source = "\
+* Only the taken jump calls
+         ORIG 3000
+MAIN     JANZ SUB
+         JAZ  SUB
+         HLT
+SUB      STJ  EXIT
+EXIT     JMP  *
+         END  MAIN
+";
+    let mut debugger = debugger(source);
+
+    assert_eq!(run(&mut debugger, Resume::Step(1)), Stop::Step);
+    assert_eq!(debugger.call_stack(), []);
+    assert_eq!(run(&mut debugger, Resume::Step(1)), Stop::Step);
+    assert_eq!(debugger.call_stack(), [frame("SUB", 3003, 3001)]);
+    assert_eq!(resume(&mut debugger), Stop::Halted);
+    assert_eq!(debugger.call_stack(), []);
+}
+
+#[test]
+fn unwinding_past_the_cap_empties_the_stack() {
+    let source = "\
+* REC calls itself 299 times, then unwinds
+         ORIG 3000
+MAIN     ENT1 300
+         JMP  REC
+         HLT
+REC      STJ  EXIT
+         DEC1 1
+         J1Z  EXIT
+         JMP  REC
+         INCA 1
+         CMPA =299=
+         JE   DONE
+EXIT     JMP  *
+DONE     HLT
+         END  MAIN
+";
+    let mut debugger = debugger(source);
+
+    assert_eq!(resume(&mut debugger), Stop::Halted);
+    assert_eq!(ra(&debugger), 299);
+    assert_eq!(debugger.call_stack(), []);
+}
+
+#[test]
+fn finish_survives_the_limit() {
+    let mut debugger = in_sub2();
+
+    let mut stop = debugger.resume(Resume::Finish, 1, &mut |_| {});
+    let mut times = 0;
+    while stop == Stop::LimitReached && times < 100 {
+        stop = debugger.proceed(1, &mut |_| {});
+        times += 1;
+    }
+    assert_eq!(stop, Stop::Step);
+    assert_eq!(location(&debugger), 3005);
+    assert_eq!(debugger.call_stack(), [frame("SUB1", 3003, 3001)]);
+}
+
+#[test]
+fn until_survives_waiting_for_input() {
+    let queue = InputQueue::default();
+    let mut emulator = Emulator::new();
+    let terminal = Terminal::new(queue.clone(), SharedBuffer::default());
+    emulator.attach(unit(19), Box::new(terminal)).unwrap();
+    let source = " ORIG 3000\nSTART IN BUF(19)\n NOP\n HLT\nBUF ORIG *+14\n END START\n";
+    let mut debugger = Debugger::new(emulator, assembled(source), Some(source.to_owned()));
+
+    let stop = run(&mut debugger, Resume::Until(Location::Line(3)));
+    assert_eq!(stop, Stop::NeedsInput { unit: unit(19) });
+    queue.push("HI").unwrap();
+    assert_eq!(proceed(&mut debugger), Stop::Step);
+    assert_eq!(location(&debugger), 3001);
 }
 
 #[test]
@@ -1666,6 +1775,7 @@ fn finish_returns_to_the_caller() {
 fn next_survives_the_limit() {
     let mut debugger = debugger(CALLS);
     run(&mut debugger, Resume::Step(1));
+    let before = debugger.instructions();
 
     let mut stop = debugger.resume(Resume::Next, 1, &mut |_| {});
     let mut times = 0;
@@ -1675,7 +1785,7 @@ fn next_survives_the_limit() {
     }
     assert_eq!(stop, Stop::Step);
     assert_eq!(location(&debugger), 3002);
-    assert_eq!(times, 7);
+    assert_eq!(times + 1, debugger.instructions() - before);
 }
 
 #[test]
