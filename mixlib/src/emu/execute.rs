@@ -453,13 +453,11 @@ impl<'a, O: Observer> Execution<'a, O> {
     }
 
     fn fdiv(&mut self) -> Result<(), FaultKind> {
-        const FRACTION: u32 = (1 << 24) - 1;
-
         // Not `read_operand`, as the value read can itself be a fault.
         let address = self.operand_address()?;
         let operand = self.machine.memory()[address];
         // Zero fraction bytes are zero, whatever the exponent.
-        if operand.magnitude() & FRACTION == 0 {
+        if operand.magnitude() & machine::FLOAT_FRACTION == 0 {
             return Err(FaultKind::FloatDivisionByZero);
         }
 

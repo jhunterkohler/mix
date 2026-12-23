@@ -2,7 +2,7 @@
 
 use crate::asm::{Instruction, Op};
 use crate::char::Char;
-use crate::num::{Sign, Word};
+use crate::num::{Word, machine};
 
 /// A way to show a word.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -46,22 +46,8 @@ pub fn format_word(word: Word, format: Format) -> String {
             format!("\"{chars}\"")
         }
         // `Debug` keeps the point of a whole number and uses an exponent for extreme ones.
-        Format::Float => format!("{:?}", float_value(word)),
+        Format::Float => format!("{:?}", machine::float_to_f64(word)),
         Format::Instruction => format_instruction(word),
-    }
-}
-
-/// The value of `word` as a floating point number: byte 1 is an exponent of the byte size in excess
-/// 32, and the other bytes are the fraction. Every such number is exact in an `f64`.
-fn float_value(word: Word) -> f64 {
-    let magnitude = word.magnitude();
-    let exponent = (magnitude >> 24) as i32 - 32;
-    let fraction = f64::from(magnitude & 0x00ff_ffff) / f64::from(1u32 << 24);
-    let value = fraction * 64f64.powi(exponent);
-
-    match word.sign() {
-        Sign::Plus => value,
-        Sign::Minus => -value,
     }
 }
 

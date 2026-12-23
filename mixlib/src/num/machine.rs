@@ -3,7 +3,7 @@
 use std::cmp::Ordering;
 
 use crate::char::Char;
-use crate::num::{Byte, Word};
+use crate::num::{Byte, Sign, Word};
 
 /// Pack into unsigned double word. Unsigned double words are represented as the low 60 bits of a
 /// `u64`.
@@ -539,6 +539,25 @@ struct RawFlt {
     exp: i32,
 }
 
+/// The fraction bytes (2 to 5) of a floating point word.
+pub const FLOAT_FRACTION: u32 = (1 << 24) - 1;
+
+/// The value of `word` as a floating point number: byte 1 is an exponent of the byte size in excess
+/// 32, and the other bytes are the fraction. Every such number is exact in an `f64`, and so is this
+/// function: it builds 64^e from bits, as `powi` is not exact on every platform.
+pub fn float_to_f64(word: Word) -> f64 {
+    let magnitude = word.magnitude();
+    let exponent = (magnitude >> 24) as i32 - 32;
+    let fraction = f64::from(magnitude & FLOAT_FRACTION) / f64::from(1u32 << 24);
+    let scale = f64::from_bits(((1023 + 6 * exponent) as u64) << 52);
+    let value = fraction * scale;
+
+    match word.sign() {
+        Sign::Plus => value,
+        Sign::Minus => -value,
+    }
+}
+
 const FLT_SIGNBIT: u32 = Word::SIGN_MASK;
 const FLT_EXP_MAX: i32 = 63;
 const FLT_DIGITS: i32 = 4;
@@ -784,7 +803,7 @@ pub fn srb(ra: Word, rx: Word, bits: u32) -> (Word, Word) {
 #[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
-    use crate::num::Sign;
+    use crate::word;
 
     fn float(value: i32) -> Word {
         flot(Word::try_from(value).unwrap()).0
@@ -915,5 +934,39 @@ mod tests {
         }
 
         assert_eq!(slc(ra, rx, 6), src(ra, rx, 4));
+    }
+
+    #[test]
+    fn float_to_f64_is_exact_at_every_exponent() {
+        assert_eq!(float_to_f64(flt(33, 1 << 18)), 1.0);
+
+        let mut expected = 1.0;
+        for e in 33..=63 {
+            assert_eq!(float_to_f64(flt(e, 1 << 18)), expected, "exponent {e}");
+            expected *= 64.0;
+        }
+        let mut expected = 1.0;
+        for e in (0..=33).rev() {
+            assert_eq!(float_to_f64(flt(e, 1 << 18)), expected, "exponent {e}");
+            expected /= 64.0;
+        }
+        assert_eq!(float_to_f64(flt(33, (1 << 18) | 1).const_neg()), -(1.0 + 1.0 / 262144.0));
+    }
+
+    #[test]
+    fn ties_round_to_odd_in_flot_and_fdiv() {
+        let odd = (flt(37, (1 << 18) | 1), false);
+        assert_eq!(flot(word!(16777248)), odd);
+        assert_eq!(flot(word!(16777312)), odd);
+
+        let odd = (flt(40, (1 << 18) | 1), false);
+        assert_eq!(fdiv(flt(40, (2 << 18) | 1), float(2)), odd);
+        assert_eq!(fdiv(flt(40, (2 << 18) | 3), float(2)), odd);
+    }
+
+    #[test]
+    fn fix_normalizes_its_operand_first() {
+        assert_eq!(fix(flt(34, 1 << 12)), (word!(1), false));
+        assert_eq!(fix(flt(36, 32)), (word!(32), false));
     }
 }

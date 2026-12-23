@@ -943,6 +943,12 @@ fn shifts_move_bytes_and_keep_signs() {
         ("SLC 13", [word![-, 4, 5, 6, 7, 8], word![+, 9, 10, 1, 2, 3]]),
         ("SRC 13", [word![-, 8, 9, 10, 1, 2], word![+, 3, 4, 5, 6, 7]]),
         ("SLA 100", [Word::NEG_ZERO, x]),
+        ("SRA 100", [Word::NEG_ZERO, x]),
+        ("SLAX 100", [Word::NEG_ZERO, Word::POS_ZERO]),
+        ("SRAX 100", [Word::NEG_ZERO, Word::POS_ZERO]),
+        // A whole number of turns is no move.
+        ("SLC 1000", [a, x]),
+        ("SRC 1000", [a, x]),
         ("SLAX 0", [a, x]),
         ("SRAX -0", [a, x]),
         // The amount is indexed, by 2.
@@ -965,6 +971,8 @@ fn binary_shifts_and_parity_jumps() {
     check_arithmetic(&[
         ("SRB 1", [word!(-3), word!(1), Word::POS_ZERO], [word!(-1), high_bit], false),
         ("SLB 1", [word!(-1), word!(536870917), Word::POS_ZERO], [word!(-3), word!(10)], false),
+        ("SLB 100", [word!(-3), word!(1), Word::POS_ZERO], [Word::NEG_ZERO, Word::POS_ZERO], false),
+        ("SRB 100", [word!(-3), word!(1), Word::POS_ZERO], [Word::NEG_ZERO, Word::POS_ZERO], false),
     ]);
 
     // Halves rX until it is odd, counting in rI1.
@@ -1101,11 +1109,17 @@ fn float_operations_change_only_ra() {
  END 0",
     );
     emulator.machine_mut().registers_mut().set_reg_x(word!(-99));
+    emulator.machine_mut().set_comparison_indicator(Ordering::Greater);
 
     finish(&mut emulator);
 
     assert_eq!(emulator.machine().registers().reg_a(), word!(20));
     assert_eq!(emulator.machine().registers().reg_x(), word!(-99));
+    assert_eq!(emulator.machine().comparison_indicator(), Ordering::Greater);
+    // The program fills words 0 to 11; no other word but 100 and 101 was written.
+    for at in (12..4000).filter(|at| ![100, 101].contains(at)) {
+        assert!(emulator.machine().memory()[address(at)].is_zero(), "word {at}");
+    }
     assert_eq!(emulator.machine().memory()[address(101)], float(5));
     assert!(!emulator.machine().overflow_toggle());
 
