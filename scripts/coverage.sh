@@ -4,7 +4,7 @@
 #
 #   scripts/coverage.sh all|rust|vscode
 #
-# `all` also counts the `mixls` run by the VS Code tests toward Rust coverage.
+# `all` also counts the `mixls` and `mixdap` run by the VS Code tests toward Rust coverage.
 #
 # The Rust report needs nightly, for doc tests. `make deps` installs it.
 
@@ -51,7 +51,7 @@ rust_report() {
 # and reports their coverage together.
 vscode_coverage() {
     rm -rf coverage/vscode
-    cargo build -p mixls
+    cargo build -p mixls -p mixdap
 
     local v8 status
     v8=$(mktemp -d)
@@ -82,7 +82,7 @@ case "${1:-}" in
 all)
     # A failure part way through must not leave either earlier report behind.
     rm -rf coverage/rust coverage/vscode
-    # The VS Code tests run while cargo is instrumented, so `mixls` records too.
+    # The VS Code tests run while cargo is instrumented, so `mixls` and `mixdap` record too.
     rust_begin
     rust_test
     vscode_coverage

@@ -124,7 +124,7 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo build --locked -p mixls
+      - run: cargo build --locked -p mixls -p mixdap
         working-directory: .
       # The runner has no display, so VS Code gets a virtual one.
       - run: xvfb-run -a npm run test:int
@@ -185,7 +185,7 @@ jobs:
           cache-dependency-path: editors/vscode/package-lock.json
       # The Alpine builds use the same binaries as the other Linux builds.
       - if: matrix.cli
-        run: cargo build --locked --release -p mixasm -p mixfmt --target ${{ matrix.target }}
+        run: cargo build --locked --release -p mixasm -p mixfmt -p mixemu --target ${{ matrix.target }}
       - run: npm ci
         working-directory: editors/vscode
       - run: npm run package -- --target ${{ matrix.vscode }}

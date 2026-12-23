@@ -6,8 +6,8 @@ this repository. The packaged extension carries both binaries in its `server/` f
 ## Trying changes
 
 Open the repository root in VS Code and start the **Extension (debug)** launch configuration
-(F5). It builds `mixls` and the extension, then opens an Extension Development Host on the top-level
-[`examples`](../../examples) folder with other extensions disabled.
+(F5). It builds `mixls`, `mixdap` and the extension, then opens an Extension Development Host on the
+top-level [`examples`](../../examples) folder with other extensions disabled.
 
 The examples are a valid program (`primes.mixal`), programs with warnings (`warn-*.mixal`) and
 deliberately broken ones (`bad-*.mixal`) for exercising diagnostics, hovers, completion and the rest. `examples/.vscode/settings.json` turns on

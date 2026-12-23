@@ -4,7 +4,7 @@
         {
             "label": "build mixls",
             "type": "shell",
-            "command": "cargo build --package mixls",
+            "command": "cargo build --package mixls --package mixdap",
             "group": "build",
             "problemMatcher": "$rustc"
         },

@@ -3,6 +3,25 @@
 This project is a collection of utilities for working with Donald Knuth's MIX
 computer architecture and MIXAL (the MIX assembly language).
 
+### Tools
+
+| Crate | Is |
+|---|---|
+| [`mixlib`](./mixlib) | The library: assembler, emulator, devices and debugger. |
+| [`mixasm`](./mixasm) | The assembler. |
+| [`mixfmt`](./mixfmt) | The formatter. |
+| [`mixls`](./mixls) | The language server. |
+| [`mixemu`](./mixemu) | The command line emulator and debugger. |
+| [`mixdap`](./mixdap) | The Debug Adapter Protocol server, which lets editors debug MIXAL. |
+
+```sh
+mixemu run examples/primes.mixal      # run until the program halts
+mixemu debug examples/primes.mixal    # debug it; type `help` for the commands
+```
+
+The [VS Code extension](./editors/vscode) runs `mixls` and `mixdap`, so MIXAL can be debugged from
+the editor.
+
 ### Test coverage
 
 ```sh
