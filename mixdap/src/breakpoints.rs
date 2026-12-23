@@ -152,9 +152,14 @@ impl<W: Write> Session<W> {
     }
 
     /// Replaces the line breakpoints of a source.
+    ///
+    /// The client sends one for each file with breakpoints, so one for any other file changes
+    /// nothing: its breakpoints are all unverified.
     pub(crate) fn set_breakpoints(&mut self, arguments: &Value) -> Result<Value, String> {
-        self.clear(Kind::Line)?;
         let unavailable = self.lines_unavailable(&arguments["source"])?;
+        if self.is_program_source(&arguments["source"]) {
+            self.clear(Kind::Line)?;
+        }
 
         let mut shown = Vec::new();
         for breakpoint in listed(arguments) {

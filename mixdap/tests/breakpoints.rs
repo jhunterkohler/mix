@@ -68,9 +68,23 @@ fn unverified_and_moved_lines() {
         assert!(message.contains("no instruction on or after line"), "{message}");
     }
 
-    // A source that is not the program's.
+    let ids = [set[0]["id"].clone(), set[1]["id"].clone()];
+
+    // A source that is not the program's, given breakpoints and then none, as VS Code does for
+    // every file with breakpoints. The program's breakpoints stay.
     let set = set_lines(&mut client, &example("bad-parse.mixal"), &json!([{ "line": 1 }]));
     assert_eq!(set[0]["verified"], false, "{set:?}");
+    assert_eq!(
+        set_lines(&mut client, &example("bad-parse.mixal"), &json!([])),
+        Vec::<Value>::new()
+    );
+    for (id, line) in ids.iter().zip([8, 16]) {
+        client.ok("continue", json!({ "threadId": 1 }));
+        let stopped = client.stopped();
+        assert_eq!(stopped["reason"], "breakpoint", "{stopped}");
+        assert_eq!(stopped["hitBreakpointIds"], json!([id]), "{stopped}");
+        assert_eq!(client.line(), line);
+    }
 
     let locations = client.ok(
         "breakpointLocations",
