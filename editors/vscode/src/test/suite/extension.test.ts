@@ -6,6 +6,8 @@
 import * as assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import * as vscode from "vscode";
+import { ConfigurationProvider } from "../../debug";
+import { launchFile } from "../../launch";
 
 const RESTART = "language-mixal.restartServer";
 
@@ -161,6 +163,18 @@ suite("Debugger", () => {
             await vscode.debug.stopDebugging();
         }
         disposables.splice(0).forEach((disposable) => disposable.dispose());
+    });
+
+    test("with no launch.json, F5 debugs the active file", async () => {
+        const document = await vscode.workspace.openTextDocument(uri);
+        await vscode.window.showTextDocument(document);
+
+        const resolved = new ConfigurationProvider().resolveDebugConfiguration(
+            undefined,
+            {} as vscode.DebugConfiguration
+        );
+
+        assert.deepEqual(resolved, launchFile(uri.fsPath));
     });
 
     test("stops at entry and a breakpoint, then runs to the end", async () => {

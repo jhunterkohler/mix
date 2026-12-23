@@ -1,9 +1,9 @@
 import * as assert from "node:assert/strict";
 import * as path from "node:path";
 import { test } from "node:test";
-import { absolutePaths, launchFile } from "./launch";
+import { absolutePaths, launchFile, programProblem } from "./launch";
 
-const FOLDER = path.join("/", "work");
+const FOLDER = path.resolve("/work");
 
 test("a file is debugged with a launch configuration of its own", () => {
     const program = path.join(FOLDER, "primes.mixal");
@@ -34,15 +34,15 @@ test("relative paths are made absolute against the folder", () => {
         program: path.join(FOLDER, "primes.mixal"),
         devices: {
             cards: path.join(FOLDER, "in", "cards.txt"),
-            "18": path.join("/", "out.txt"),
+            "18": path.resolve("/", "out.txt"),
         },
         stopOnEntry: true,
     });
 });
 
 test("absolute paths are kept", () => {
-    const program = path.join("/", "elsewhere", "p.mixal");
-    const tape = path.join("/", "tapes", "0.bin");
+    const program = path.resolve("/", "elsewhere", "p.mixal");
+    const tape = path.resolve("/", "tapes", "0.bin");
     const config = absolutePaths({ program, devices: { tape0: tape } }, FOLDER);
 
     assert.equal(config["program"], program);
@@ -50,14 +50,14 @@ test("absolute paths are kept", () => {
 });
 
 test("without a folder, devices are found beside the program", () => {
-    const program = path.join("/", "src", "p.mixal");
+    const program = path.resolve("/", "src", "p.mixal");
     const config = absolutePaths(
         { program, devices: { cards: "cards.txt" } },
         undefined
     );
 
     assert.deepEqual(config["devices"], {
-        cards: path.join("/", "src", "cards.txt"),
+        cards: path.resolve("/", "src", "cards.txt"),
     });
 });
 
@@ -90,4 +90,30 @@ test("the configuration given is not changed", () => {
         program: "p.mixal",
         devices: { cards: "c.txt" },
     });
+});
+
+test("an empty program is a problem", () => {
+    assert.equal(
+        programProblem({ program: "" }, FOLDER),
+        "`program` is empty."
+    );
+    assert.equal(
+        programProblem({ program: "  " }, undefined),
+        "`program` is empty."
+    );
+});
+
+test("a relative program without a folder is a problem", () => {
+    assert.equal(
+        programProblem({ program: "p.mixal" }, undefined),
+        "`program` is the relative path `p.mixal`, and there is no " +
+            "workspace folder to find it in."
+    );
+});
+
+test("an absolute program without a folder is fine", () => {
+    const program = path.resolve("/src", "p.mixal");
+
+    assert.equal(programProblem({ program }, undefined), undefined);
+    assert.equal(programProblem({ program: "p.mixal" }, FOLDER), undefined);
 });

@@ -1,4 +1,3 @@
-import * as fs from "node:fs";
 import {
     commands,
     debug,
@@ -9,23 +8,29 @@ import {
     DebugConfigurationProvider,
     DebugSession,
     ExtensionContext,
-    ExtensionMode,
+    LogOutputChannel,
     Uri,
     window,
     workspace,
     WorkspaceFolder,
 } from "vscode";
-import { absolutePaths, DEBUG_TYPE, launchFile } from "./launch";
-import { findServer } from "./server";
-
-const SECTION = "language-mixal";
+import { locate, SECTION } from "./binaries";
+import {
+    absolutePaths,
+    DEBUG_TYPE,
+    launchFile,
+    programProblem,
+} from "./launch";
 
 /** Lets MIXAL programs be debugged with `mixdap`. */
-export function registerDebugging(ctx: ExtensionContext): void {
+export function registerDebugging(
+    ctx: ExtensionContext,
+    output: LogOutputChannel
+): void {
     ctx.subscriptions.push(
         debug.registerDebugAdapterDescriptorFactory(
             DEBUG_TYPE,
-            new AdapterFactory(ctx)
+            new AdapterFactory(ctx, output)
         ),
         debug.registerDebugConfigurationProvider(
             DEBUG_TYPE,
@@ -37,22 +42,21 @@ export function registerDebugging(ctx: ExtensionContext): void {
 
 /** Starts `mixdap` for each session. */
 class AdapterFactory implements DebugAdapterDescriptorFactory {
-    constructor(private readonly ctx: ExtensionContext) {}
+    constructor(
+        private readonly ctx: ExtensionContext,
+        private readonly output: LogOutputChannel
+    ) {}
 
     createDebugAdapterDescriptor(
         session: DebugSession
     ): DebugAdapterDescriptor {
-        const adapter = findServer("mixdap", {
-            configured: workspace
-                .getConfiguration(SECTION)
-                .get<string | null>("debugAdapter.path"),
-            extensionPath: this.ctx.extensionPath,
-            development: this.ctx.extensionMode !== ExtensionMode.Production,
-            // Set by the "Extension (release)" launch configuration.
-            useBundled: process.env["MIXLS_USE_BUNDLED"] === "1",
-            platform: process.platform,
-            exists: fs.existsSync,
-        });
+        const adapter = locate(
+            "mixdap",
+            "debugAdapter.path",
+            this.ctx,
+            session.workspaceFolder,
+            this.output
+        );
 
         if (!adapter) {
             // VS Code shows the message and does not start the session.
@@ -61,15 +65,6 @@ class AdapterFactory implements DebugAdapterDescriptorFactory {
                     "`language-mixal.debugAdapter.path`, or, when working " +
                     "on the extension, build it with `cargo build -p mixdap`."
             );
-        }
-
-        if (adapter.source === "bundled" && process.platform !== "win32") {
-            // Packaging can lose the executable bit.
-            try {
-                fs.chmodSync(adapter.command, 0o755);
-            } catch {
-                // Read-only installs are expected to keep the mode they have.
-            }
         }
 
         // The paths in the configuration are absolute already (see
@@ -85,7 +80,7 @@ class AdapterFactory implements DebugAdapterDescriptorFactory {
 }
 
 /** Lets F5 debug the open MIXAL file with no `launch.json`. */
-class ConfigurationProvider implements DebugConfigurationProvider {
+export class ConfigurationProvider implements DebugConfigurationProvider {
     resolveDebugConfiguration(
         _folder: WorkspaceFolder | undefined,
         config: DebugConfiguration
@@ -104,9 +99,17 @@ class ConfigurationProvider implements DebugConfigurationProvider {
     resolveDebugConfigurationWithSubstitutedVariables(
         folder: WorkspaceFolder | undefined,
         config: DebugConfiguration
-    ): DebugConfiguration {
+    ): DebugConfiguration | undefined {
         // Only now has `${file}` and the like become a path.
-        return absolutePaths(config, folder?.uri.fsPath) as DebugConfiguration;
+        const root = folder?.uri.fsPath;
+        const problem = programProblem(config, root);
+
+        if (problem) {
+            window.showErrorMessage(problem);
+            return undefined;
+        }
+
+        return absolutePaths(config, root) as DebugConfiguration;
     }
 }
 

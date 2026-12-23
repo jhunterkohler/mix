@@ -57,3 +57,32 @@ export function absolutePaths(
 
     return resolved;
 }
+
+/**
+ * Why `program` cannot be debugged, or `undefined` if it can. Without a
+ * workspace folder a relative path has nothing to be found against.
+ */
+export function programProblem(
+    config: Configuration,
+    folder: string | undefined
+): string | undefined {
+    const { program } = config;
+
+    if (typeof program !== "string") {
+        // Left for the adapter to report.
+        return undefined;
+    }
+
+    if (program.trim() === "") {
+        return "`program` is empty.";
+    }
+
+    if (folder === undefined && !path.isAbsolute(program)) {
+        return (
+            `\`program\` is the relative path \`${program}\`, and there is ` +
+            "no workspace folder to find it in."
+        );
+    }
+
+    return undefined;
+}

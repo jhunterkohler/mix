@@ -1,8 +1,6 @@
-import * as fs from "node:fs";
 import {
     commands,
     ExtensionContext,
-    ExtensionMode,
     LogOutputChannel,
     window,
     workspace,
@@ -13,9 +11,7 @@ import {
     ServerOptions,
 } from "vscode-languageclient/node";
 import { registerDebugging } from "./debug";
-import { findServer } from "./server";
-
-const SECTION = "language-mixal";
+import { locate, SECTION } from "./binaries";
 
 let client: LanguageClient | undefined;
 let output: LogOutputChannel;
@@ -28,7 +24,7 @@ export async function activate(ctx: ExtensionContext) {
         output,
         commands.registerCommand(`${SECTION}.restartServer`, () => restart(ctx))
     );
-    registerDebugging(ctx);
+    registerDebugging(ctx, output);
 
     await restart(ctx);
 }
@@ -66,15 +62,13 @@ async function stop() {
 
 async function start(ctx: ExtensionContext) {
     const config = workspace.getConfiguration(SECTION);
-    const server = findServer("mixls", {
-        configured: config.get<string | null>("server.path"),
-        extensionPath: ctx.extensionPath,
-        development: ctx.extensionMode !== ExtensionMode.Production,
-        // Set by the "Extension (release)" launch configuration.
-        useBundled: process.env["MIXLS_USE_BUNDLED"] === "1",
-        platform: process.platform,
-        exists: fs.existsSync,
-    });
+    const server = locate(
+        "mixls",
+        "server.path",
+        ctx,
+        undefined,
+        output
+    );
 
     if (!server) {
         output.error("The language server was not found.");
@@ -84,17 +78,6 @@ async function start(ctx: ExtensionContext) {
                 "extension, build it with `cargo build -p mixls`."
         );
         return;
-    }
-
-    output.info(`Starting ${server.command} (from ${server.source}).`);
-
-    if (server.source === "bundled" && process.platform !== "win32") {
-        // Packaging can lose the executable bit.
-        try {
-            fs.chmodSync(server.command, 0o755);
-        } catch {
-            // Read-only installs are expected to keep the mode they have.
-        }
     }
 
     const args = config.get<string[]>("server.args") ?? [];
