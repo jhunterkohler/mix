@@ -218,7 +218,7 @@ pub fn run(
     let end = if options.trace || options.profile || options.stats {
         step(emulator, options, &lines, &mut err, &mut profile, &mut count)
     } else {
-        run_fast(emulator, options.max_instructions)
+        run_fast(emulator, options.common.max_instructions)
     };
     let flushed = emulator.flush();
 
@@ -296,7 +296,7 @@ fn step(
     count: &mut u64,
 ) -> End {
     loop {
-        if let Some(max) = options.max_instructions
+        if let Some(max) = options.common.max_instructions
             && *count >= max
         {
             return End::Limit(max);

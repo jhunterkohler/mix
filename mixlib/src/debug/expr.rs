@@ -131,8 +131,8 @@ impl FromStr for Expression {
 pub struct Value {
     /// The value. Comparisons and logic give 0 or 1.
     pub number: i64,
-    /// The word itself, if the expression reads a register or `[..]` directly, or a field of one.
-    /// It tells `-0` from `0`.
+    /// The word itself, if the expression reads a register or `[..]` directly, or a field of one,
+    /// or negates zero. It tells `-0` from `0`, so `-0` can be written as a value.
     pub word: Option<Word>,
 }
 
@@ -576,7 +576,12 @@ impl Debugger {
                 }
             }
             Node::Negate(node) => {
-                Value::number(self.value_of(node)?.number.checked_neg().ok_or(EvalError::Overflow)?)
+                let value = self.value_of(node)?;
+                match value.number.checked_neg().ok_or(EvalError::Overflow)? {
+                    // Negating zero changes only its sign, which only a word can show.
+                    0 => Value::word(-value.word.unwrap_or(Word::POS_ZERO)),
+                    number => Value::number(number),
+                }
             }
             Node::Not(node) => Value::number((!self.value_of(node)?.is_true()).into()),
             Node::Arithmetic(first, rest) => {

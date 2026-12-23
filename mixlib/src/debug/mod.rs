@@ -124,6 +124,8 @@ pub struct Debugger {
     halting: Option<(Short, u64)>,
     /// The address of the last instruction executed by [`resume`](Self::resume).
     last_executed: Option<MemoryAddress>,
+    /// How many instructions have been executed since loading.
+    instructions: u64,
     stack: CallStack,
     /// What [`Stop::LimitReached`] or [`Stop::NeedsInput`] interrupted, for
     /// [`proceed`](Self::proceed) to carry on with.
@@ -157,6 +159,7 @@ impl Debugger {
             stopped: None,
             halting: None,
             last_executed: None,
+            instructions: 0,
             stack: CallStack::default(),
             interrupted: None,
         };
@@ -170,6 +173,7 @@ impl Debugger {
         self.stopped = None;
         self.halting = None;
         self.last_executed = None;
+        self.instructions = 0;
         self.stack = CallStack::default();
         self.interrupted = None;
 
@@ -207,6 +211,12 @@ impl Debugger {
     /// after a watchpoint stops is the one that fired it.
     pub fn last_instruction(&self) -> Option<MemoryAddress> {
         self.last_executed
+    }
+
+    /// Returns how many instructions [`resume`](Self::resume) and [`proceed`](Self::proceed) have
+    /// executed since the program was loaded.
+    pub fn instructions(&self) -> u64 {
+        self.instructions
     }
 
     /// Runs the program as `mode` says, executing at most `max_instructions`.
@@ -302,6 +312,7 @@ impl Debugger {
                 Err(fault) => return Stop::Fault(fault),
             };
             executed += 1;
+            self.instructions += 1;
             self.last_executed = here.map(|(address, _)| address);
 
             let pushed = self.last_executed.is_some_and(|address| self.track_call(address, target));

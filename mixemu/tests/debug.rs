@@ -1,0 +1,676 @@
+//! `mixemu debug`, driven by scripts.
+
+use std::fs;
+use std::path::PathBuf;
+
+use assert_cmd::Command;
+use assert_cmd::assert::Assert;
+use tempfile::TempDir;
+
+/// Counts to three in X. Line 6, at 3002, stores rI1 in X.
+const LOOP: &str = "\
+* count to three
+X        EQU  100
+         ORIG 3000
+START    ENT1 0
+1H       INC1 1
+         ST1  X
+         CMP1 =3=
+         JL   1B
+         HLT
+         END  START
+";
+
+/// Calls a subroutine that calls another twice.
+const CALLS: &str = "         ORIG 3000
+START    ENT1 0
+         JMP  TWICE
+         HLT
+TWICE    STJ  9F
+         JMP  INC
+         JMP  INC
+9H       JMP  *
+INC      STJ  9F
+         INC1 1
+9H       JMP  *
+         END  START
+";
+
+/// Reads a line at the terminal and types it back.
+const ECHO: &str = "         ORIG 3000
+START    IN   BUF(19)
+         OUT  BUF(19)
+         HLT
+BUF      ORIG *+14
+         END  START
+";
+
+/// Prints a line, then loops forever.
+const FOREVER: &str = "         ORIG 3000
+START    OUT  TEXT(18)
+LOOP     JMP  LOOP
+TEXT     ALF  \"HELLO\"
+         ORIG TEXT+24
+         END  START
+";
+
+/// A temporary working directory containing source files.
+struct Workspace {
+    dir: TempDir,
+}
+
+impl Workspace {
+    fn new() -> Self {
+        Self { dir: TempDir::new().unwrap() }
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.dir.path().join(name)
+    }
+
+    fn write(&self, name: &str, data: &str) {
+        fs::write(self.path(name), data).unwrap();
+    }
+
+    fn command(&self) -> Command {
+        let mut cmd = Command::cargo_bin("mixemu").unwrap();
+
+        cmd.current_dir(self.dir.path()).args(["debug", "--colors", "never"]);
+        cmd
+    }
+
+    /// Debugs `source` with `--batch`, reading `script` from stdin.
+    fn batch(&self, source: &str, script: &str) -> Assert {
+        self.write("program.mixal", source);
+        self.command().args(["--batch", "program.mixal"]).write_stdin(script).assert()
+    }
+}
+
+fn stdout(assert: &Assert) -> String {
+    String::from_utf8(assert.get_output().stdout.clone()).unwrap()
+}
+
+fn stderr(assert: &Assert) -> String {
+    String::from_utf8(assert.get_output().stderr.clone()).unwrap()
+}
+
+/// Lines joined, each ending with a newline.
+fn lines(lines: &[impl AsRef<str>]) -> String {
+    lines.iter().flat_map(|line| [line.as_ref(), "\n"]).collect()
+}
+
+#[track_caller]
+fn assert_output(assert: &Assert, expected: &[impl AsRef<str>]) {
+    assert_eq!(stdout(assert), lines(expected), "stderr: {}", stderr(assert));
+}
+
+#[test]
+fn break_run_print() {
+    let ws = Workspace::new();
+    let assert = ws.batch(LOOP, "b 6\nr\np rI1\nc\np rI1\ndelete\nc\n");
+
+    assert_output(
+        &assert,
+        &[
+            "Breakpoint 1 at 3002: line 6",
+            "Breakpoint 1, line 6 (3002): ST1  X",
+            "$ rI1 = 1",
+            "Breakpoint 1, line 6 (3002): ST1  X",
+            "$ rI1 = 2",
+            "Halted after 14 instructions, 29u.",
+        ],
+    );
+    assert.success().stderr("");
+}
+
+#[test]
+fn break_on_a_label_and_with_a_condition() {
+    let ws = Workspace::new();
+    let assert = ws.batch(LOOP, "break 1H@5 if rI1 == 2\nbreak START\nrun\nc\np rI1\nc\n");
+
+    assert_output(
+        &assert,
+        &[
+            "Breakpoint 1 at 3001: line 5",
+            "Breakpoint 2 at 3000: line 4",
+            "Breakpoint 2, line 4 (3000): START    ENT1 0",
+            "Breakpoint 1, line 5 (3001): 1H       INC1 1",
+            "$ rI1 = 2",
+            "Halted after 14 instructions, 29u.",
+        ],
+    );
+    assert.success();
+}
+
+#[test]
+fn watch_shows_old_and_new() {
+    let ws = Workspace::new();
+    let assert = ws.batch(LOOP, "watch X\nc\nrwatch X\nc\n");
+
+    assert_output(
+        &assert,
+        &[
+            "Watchpoint 1: X",
+            "Watchpoint 1: X",
+            "  old = + 00 00 00 00 00 = 0",
+            "  new = + 00 00 00 00 01 = 1",
+            "  by line 6 (3002): ST1  X",
+            "line 7 (3003): CMP1 =3=",
+            "Read watchpoint 2: X",
+            "Watchpoint 1: X",
+            "  old = + 00 00 00 00 01 = 1",
+            "  new = + 00 00 00 00 02 = 2",
+            "  by line 6 (3002): ST1  X",
+            "line 7 (3003): CMP1 =3=",
+        ],
+    );
+    assert.success();
+}
+
+#[test]
+fn watch_ranges_fields_and_registers() {
+    let ws = Workspace::new();
+    let script = "cwatch X..X+9\nc\ndelete 1\nwatch X(5:5)\nc\ndelete 2\ncwatch rI1\nc\ndelete 3\n\
+                  cwatch ci\nc\nwatch ov\nrwatch rA\n";
+    let assert = ws.batch(LOOP, script);
+
+    assert_output(
+        &assert,
+        &[
+            "Change watchpoint 1: X..X+9",
+            "Change watchpoint 1: X..X+9",
+            "  [100]",
+            "  old = + 00 00 00 00 00 = 0",
+            "  new = + 00 00 00 00 01 = 1",
+            "  by line 6 (3002): ST1  X",
+            "line 7 (3003): CMP1 =3=",
+            "Watchpoint 2: X(5:5)",
+            "Watchpoint 2: X(5:5)",
+            "  old = + 00 00 00 00 01 = 1",
+            "  new = + 00 00 00 00 02 = 2",
+            "  by line 6 (3002): ST1  X",
+            "line 7 (3003): CMP1 =3=",
+            "Change watchpoint 3: rI1",
+            "Change watchpoint 3: rI1",
+            "  old = + 00 00 00 00 02 = 2",
+            "  new = + 00 00 00 00 03 = 3",
+            "  by line 5 (3001): 1H       INC1 1",
+            "line 6 (3002): ST1  X",
+            "Change watchpoint 4: ci",
+            "Change watchpoint 4: ci",
+            "  old = - 00 00 00 00 01 = -1",
+            "  new = + 00 00 00 00 00 = 0",
+            "  by line 7 (3003): CMP1 =3=",
+            "line 8 (3004): JL   1B",
+            "Watchpoint 5: ov",
+        ],
+    );
+    assert.failure().code(1).stderr("error: registers and flags can only be watched for changes\n");
+}
+
+#[test]
+fn step_next_finish_and_backtrace() {
+    let ws = Workspace::new();
+    let assert = ws.batch(CALLS, "s\ns\nn\nn\nstep\nstep\nbt\nfinish\nbacktrace\nfinish\np rI1\n");
+
+    assert_output(
+        &assert,
+        &[
+            "line 3 (3001): JMP  TWICE",
+            "line 5 (3003): TWICE    STJ  9F",
+            "line 6 (3004): JMP  INC",
+            "line 7 (3005): JMP  INC",
+            "line 9 (3007): INC      STJ  9F",
+            "line 10 (3008): INC1 1",
+            "#0  line 10 (3008) in INC",
+            "#1  line 7 (3005) in TWICE",
+            "#2  line 3 (3001)",
+            "line 8 (3006): 9H       JMP  *",
+            "#0  line 8 (3006) in TWICE",
+            "#1  line 3 (3001)",
+            "line 4 (3002): HLT",
+            "$ rI1 = 2",
+        ],
+    );
+    assert.success();
+}
+
+#[test]
+fn step_counts_and_until() {
+    let ws = Workspace::new();
+    let assert = ws.batch(CALLS, "s 3\nnext 2\nuntil 4\nuntil NOPE\n");
+
+    assert_output(
+        &assert,
+        &["line 6 (3004): JMP  INC", "line 8 (3006): 9H       JMP  *", "line 4 (3002): HLT"],
+    );
+    assert.failure().code(1).stderr("error: symbol NOPE is not defined\n");
+}
+
+#[test]
+fn empty_line_repeats_step() {
+    let ws = Workspace::new();
+    let assert = ws.batch(LOOP, "s\n\np rI1\n\ns 2\n\n");
+
+    assert_output(
+        &assert,
+        &[
+            "line 5 (3001): 1H       INC1 1",
+            "line 6 (3002): ST1  X",
+            "$ rI1 = 1",
+            "line 7 (3003): CMP1 =3=",
+            "line 5 (3001): 1H       INC1 1",
+            "line 7 (3003): CMP1 =3=",
+        ],
+    );
+    assert.success();
+}
+
+#[test]
+fn set_and_jump_change_the_run() {
+    let ws = Workspace::new();
+    let script = "b 7\nr\nset rI1 = 3\nc\nset rX = -0\np rX\np/w rX\nset X = 2 * 21\n\
+                  p [X]\nset X(1:2) = 65\np/w [X]\nr\njump 9\nc\n";
+    let assert = ws.batch(LOOP, script);
+
+    assert_output(
+        &assert,
+        &[
+            "Breakpoint 1 at 3003: line 7",
+            "Breakpoint 1, line 7 (3003): CMP1 =3=",
+            "Halted after 6 instructions, 17u.",
+            "$ rX = -0",
+            "$ rX = - 00 00 00 00 00",
+            "$ [X] = 42",
+            "$ [X] = + 01 01 00 00 42",
+            "Breakpoint 1, line 7 (3003): CMP1 =3=",
+            "line 9 (3005): HLT",
+            "Halted after 4 instructions, 14u.",
+        ],
+    );
+    assert.success();
+}
+
+#[test]
+fn x_and_disassemble() {
+    let ws = Workspace::new();
+    let script = "x X\nx/d 3000 2\nx/i START+2\ndisassemble 3000 3\ns\ndisassemble\n";
+    let assert = ws.batch(LOOP, script);
+
+    let expected = [
+        "100: + 00 00 00 00 00 = 0",
+        "3000: 177",
+        "3001: 262193",
+        "3002: ST1 100",
+        "=> 3000: ENT1 0",
+        "   3001: INC1 1",
+        "   3002: ST1 100",
+        "line 5 (3001): 1H       INC1 1",
+        "=> 3001: INC1 1",
+        "   3002: ST1 100",
+        "   3003: CMP1 3006",
+        "   3004: JL 3001",
+        "   3005: HLT 0",
+        // The literal, then empty words.
+        "   3006: MUL 0(0:0)",
+        "   3007: NOP 0",
+        "   3008: NOP 0",
+        "   3009: NOP 0",
+        "   3010: NOP 0",
+    ];
+    assert_output(&assert, &expected);
+    assert.success();
+}
+
+#[test]
+fn print_formats() {
+    let ws = Workspace::new();
+    let script = "p 1+2\nprint/w -5\np/c 1\np/i [3000]\np/f 0\np X\np [X]+1\np/x 1\np Q\n";
+    let assert = ws.batch(LOOP, script);
+
+    assert_output(
+        &assert,
+        &[
+            "$ 1+2 = 3",
+            "$ -5 = - 00 00 00 00 05",
+            "$ 1 = \"    A\"",
+            "$ [3000] = ENT1 0",
+            "$ 0 = 0.0",
+            "$ X = 100",
+            "$ [X]+1 = 1",
+        ],
+    );
+    assert.failure().code(1).stderr(lines(&[
+        "error: unknown format `x`; expected d, w, c, f or i",
+        "error: symbol Q is not defined",
+    ]));
+}
+
+#[test]
+fn log_point_output() {
+    let ws = Workspace::new();
+    let assert = ws.batch(LOOP, "log 6 I={rI1} X={[X]}\nc\n");
+
+    assert_output(
+        &assert,
+        &[
+            "Log point 1 at 3002: line 6",
+            "I=1 X=0",
+            "I=2 X=1",
+            "I=3 X=2",
+            "Halted after 14 instructions, 29u.",
+        ],
+    );
+    assert.success();
+}
+
+#[test]
+fn breakpoints_can_be_managed() {
+    let ws = Workspace::new();
+    let script = "tbreak 6\nb 7\ndisable 2\ninfo breakpoints\nc\nc\nenable\ncondition 2 rI1 >= 2\n\
+                  ignore 3 1\nignore 2 1\ninfo breakpoints\nr\np rI1\nc\ncondition 2\ndelete 2\n\
+                  delete 9\ninfo b\n";
+    let assert = ws.batch(LOOP, script);
+
+    assert_output(
+        &assert,
+        &[
+            "Temporary breakpoint 1 at 3002: line 6",
+            "Breakpoint 2 at 3003: line 7",
+            "Num  Type                  Enb  Hits  What",
+            "1    temporary breakpoint  y    0     3002 (line 6)",
+            "2    breakpoint            n    0     3003 (line 7)",
+            "Temporary breakpoint 1, line 6 (3002): ST1  X",
+            "Halted after 14 instructions, 29u.",
+            "Will ignore the next hit of breakpoint 2.",
+            "Num  Type                  Enb  Hits  What",
+            "2    breakpoint            y    0     3003 (line 7)",
+            "       if rI1 >= 2",
+            "       from hit 2",
+            "Breakpoint 2, line 7 (3003): CMP1 =3=",
+            "$ rI1 = 3",
+            "Halted after 14 instructions, 29u.",
+            "No breakpoints.",
+        ],
+    );
+    assert.failure().code(1).stderr(lines(&["error: no breakpoint 3", "error: no breakpoint 9"]));
+}
+
+#[test]
+fn info_list_and_display() {
+    let ws = Workspace::new();
+    let script = "display rI1\ns\nundisplay 1\ns\ninfo line\nlist\nlist 1\nlist\nlist X\ninfo symbols\n\
+                  info registers\nundisplay 1\n";
+    let assert = ws.batch(LOOP, script);
+
+    assert_output(
+        &assert,
+        &[
+            "1: rI1 = 0",
+            "line 5 (3001): 1H       INC1 1",
+            "1: rI1 = 0",
+            "line 6 (3002): ST1  X",
+            "line 6 (3002): ST1  X",
+            "      1  * count to three",
+            "      2  X        EQU  100",
+            "      3           ORIG 3000",
+            "      4  START    ENT1 0",
+            "      5  1H       INC1 1",
+            "=>    6           ST1  X",
+            "      7           CMP1 =3=",
+            "      8           JL   1B",
+            "      9           HLT",
+            "     10           END  START",
+            "      1  * count to three",
+            "      2  X        EQU  100",
+            "      3           ORIG 3000",
+            "      4  START    ENT1 0",
+            "      5  1H       INC1 1",
+            "=>    6           ST1  X",
+            "      7           CMP1 =3=",
+            "      8           JL   1B",
+            "      9           HLT",
+            "     10           END  START",
+            "START  3000",
+            "X      100",
+            "rA  = + 00 00 00 00 00 = 0",
+            "rX  = + 00 00 00 00 00 = 0",
+            "rI1 = + 00 00 00 00 01 = 1",
+            "rI2 = + 00 00 00 00 00 = 0",
+            "rI3 = + 00 00 00 00 00 = 0",
+            "rI4 = + 00 00 00 00 00 = 0",
+            "rI5 = + 00 00 00 00 00 = 0",
+            "rI6 = + 00 00 00 00 00 = 0",
+            "rJ  = + 00 00 00 00 00 = 0",
+            "ov  = off",
+            "ci  = equal",
+            "loc = 3002",
+            "clock = 2u",
+        ],
+    );
+    assert.failure().code(1).stderr(lines(&[
+        "error: line 11 is past the end of the source",
+        "error: no line of the source put a word at 100",
+        "error: no display 1",
+    ]));
+}
+
+#[test]
+fn devices_and_device_breakpoints() {
+    let ws = Workspace::new();
+    let assert = ws.batch(FOREVER, "dbreak printer\nc\ninfo devices\n");
+
+    let mut expected = vec![
+        "Device breakpoint 1: unit 18".to_owned(),
+        format!("HELLO{}", " ".repeat(115)),
+        "Device breakpoint 1: unit 18".to_owned(),
+        "  by line 2 (3000): START    OUT  TEXT(18)".to_owned(),
+        "line 3 (3001): LOOP     JMP  LOOP".to_owned(),
+        "Unit  Device   State".to_owned(),
+    ];
+    let names = [
+        "tape0", "tape1", "tape2", "tape3", "tape4", "tape5", "tape6", "tape7", "disk0", "disk1",
+        "disk2", "disk3", "disk4", "disk5", "disk6", "disk7", "cards", "punch", "printer", "term",
+        "paper",
+    ];
+    for (unit, name) in names.iter().enumerate() {
+        let state = if matches!(unit, 18 | 19) { "ready" } else { "no device" };
+        expected.push(format!("{unit:<4}  {name:<7}  {state}"));
+    }
+    assert_output(&assert, &expected);
+    assert.success();
+}
+
+#[test]
+fn terminal_input_prompt() {
+    let ws = Workspace::new();
+    let assert = ws.batch(ECHO, "c\nHELLO\n");
+
+    let hello = format!("HELLO{}", " ".repeat(65));
+    assert_output(&assert, &["input> HELLO", &hello, "Halted after 3 instructions, 12u."]);
+    assert.success().stderr("");
+}
+
+#[test]
+fn lowercase_input_is_refused_and_asked_again() {
+    let ws = Workspace::new();
+    let assert = ws.batch(ECHO, "c\nhello\nHELLO\n");
+
+    let hello = format!("HELLO{}", " ".repeat(65));
+    assert_output(
+        &assert,
+        &["input> hello", "input> HELLO", &hello, "Halted after 3 instructions, 12u."],
+    );
+    assert.success().stderr("error: 'h' is not a MIX character\n");
+}
+
+#[test]
+fn the_end_of_the_script_ends_the_input() {
+    let ws = Workspace::new();
+    let assert = ws.batch(ECHO, "c\n");
+
+    assert_output(
+        &assert,
+        &["Fault: device unit 19: end of input", "line 2 (3000): START    IN   BUF(19)"],
+    );
+    assert.success().stderr("");
+}
+
+#[test]
+fn unknown_command_continues() {
+    let ws = Workspace::new();
+    let assert = ws.batch(LOOP, "frobnicate\nb\np 1+1\nstep x\n");
+
+    assert_output(&assert, &["$ 1+1 = 2"]);
+    assert.failure().code(1).stderr(lines(&[
+        "error: unknown command `frobnicate`; try `help`",
+        "error: `break` needs a location",
+        "error: `step` takes a number, not `x`",
+    ]));
+}
+
+#[test]
+fn help_and_quit() {
+    let ws = Workspace::new();
+    let assert = ws.batch(LOOP, "help\nquit\np 1\n");
+
+    let out = stdout(&assert);
+    assert!(out.contains("break LOC [if EXPR]"), "{out}");
+    assert!(!out.contains("$ 1 = 1"), "{out}");
+    assert.success();
+}
+
+#[test]
+fn script_file_with_x() {
+    let ws = Workspace::new();
+    ws.write("program.mixal", LOOP);
+    ws.write("script.txt", "b 6\r\nr\r\np rI1\r\n");
+
+    // Then stdin.
+    let assert =
+        ws.command().args(["-x", "script.txt", "program.mixal"]).write_stdin("p [X]\n").assert();
+    assert_output(
+        &assert,
+        &[
+            "Breakpoint 1 at 3002: line 6",
+            "Breakpoint 1, line 6 (3002): ST1  X",
+            "$ rI1 = 1",
+            "$ [X] = 0",
+        ],
+    );
+    assert.success();
+
+    // Only the script.
+    let assert = ws
+        .command()
+        .args(["--batch", "-x", "script.txt", "program.mixal"])
+        .write_stdin("p [X]\n")
+        .assert();
+    assert_output(
+        &assert,
+        &["Breakpoint 1 at 3002: line 6", "Breakpoint 1, line 6 (3002): ST1  X", "$ rI1 = 1"],
+    );
+    assert.success();
+
+    // Terminal input comes from the script.
+    ws.write("echo.mixal", ECHO);
+    ws.write("echo.txt", "c\nHI\n");
+    let assert = ws.command().args(["--batch", "-x", "echo.txt", "echo.mixal"]).assert();
+    let hi = format!("HI{}", " ".repeat(68));
+    assert_output(&assert, &["input> HI", &hi, "Halted after 3 instructions, 12u."]);
+    assert.success();
+
+    let assert = ws.command().args(["--batch", "-x", "missing.txt", "program.mixal"]).assert();
+    assert.failure().code(1);
+}
+
+#[test]
+fn cards_need_a_device() {
+    let ws = Workspace::new();
+    ws.write(
+        "program.mixal",
+        "         ORIG 3000\nSTART    IN   0(16)\n         HLT\n         END  START\n",
+    );
+    ws.write("cards.txt", "CARD\n");
+
+    let assert = ws.command().args(["--batch", "program.mixal"]).write_stdin("c\n").assert();
+    assert_output(&assert, &["Fault: no device at unit 16", "line 2 (3000): START    IN   0(16)"]);
+    assert.success();
+
+    let assert = ws
+        .command()
+        .args(["--batch", "--device", "cards=cards.txt", "program.mixal"])
+        .write_stdin("c\nx/c 0\n")
+        .assert();
+    assert_output(&assert, &["Halted after 2 instructions, 11u.", "0: \"CARD \""]);
+    assert.success();
+}
+
+#[test]
+fn the_instruction_limit_stops_each_command() {
+    let ws = Workspace::new();
+    ws.write("program.mixal", FOREVER);
+
+    let assert = ws
+        .command()
+        .args(["--batch", "--max-instructions", "5", "program.mixal"])
+        .write_stdin("c\nc\n")
+        .assert();
+    let hello = format!("HELLO{}", " ".repeat(115));
+    assert_output(
+        &assert,
+        &[
+            &hello,
+            "Stopped after 5 instructions (--max-instructions).",
+            "line 3 (3001): LOOP     JMP  LOOP",
+            "Stopped after 5 instructions (--max-instructions).",
+            "line 3 (3001): LOOP     JMP  LOOP",
+        ],
+    );
+    assert.success();
+}
+
+#[cfg(unix)]
+#[test]
+fn ctrl_c_interrupts_the_program() {
+    use std::io::Write;
+    use std::process::Stdio;
+    use std::thread::sleep;
+    use std::time::{Duration, Instant};
+
+    let ws = Workspace::new();
+    ws.write("program.mixal", FOREVER);
+
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_mixemu"))
+        .current_dir(ws.dir.path())
+        .args(["debug", "--batch", "program.mixal"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"c\np loc\n").unwrap();
+
+    sleep(Duration::from_secs(1));
+    let kill = std::process::Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(kill.success());
+
+    let start = Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if start.elapsed() > Duration::from_secs(10) {
+            child.kill().unwrap();
+            panic!("Ctrl-C did not stop the program");
+        }
+        sleep(Duration::from_millis(50));
+    }
+    let output = child.wait_with_output().unwrap();
+    let hello = format!("HELLO{}", " ".repeat(115));
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        lines(&[&hello, "Interrupted.", "line 3 (3001): LOOP     JMP  LOOP", "$ loc = 3001"]),
+    );
+    assert!(output.status.success());
+}

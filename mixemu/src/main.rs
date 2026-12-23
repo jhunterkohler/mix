@@ -7,14 +7,19 @@ use annotate_snippets::Renderer;
 use clap::error::ErrorKind;
 use clap::{ColorChoice, CommandFactory, Parser};
 use human_panic::setup_panic;
+use mixlib::asm::Program;
+use mixlib::dev::InputQueue;
 use mixlib::emu::Emulator;
 
-use crate::cli::{Cli, Command, Options, StdioPolicy};
+use crate::cli::{Cli, Command, Common, DebugOptions, Options, StdioPolicy};
 use crate::run::Exit;
 
 mod cli;
+mod command;
 mod load;
+mod repl;
 mod run;
+mod show;
 
 fn renderer(colors: ColorChoice) -> Renderer {
     match colors {
@@ -24,28 +29,49 @@ fn renderer(colors: ColorChoice) -> Renderer {
     }
 }
 
-fn run(options: &Options) -> ExitCode {
-    if let Err(message) = options.devices.check() {
+/// Loads the program and makes an emulator with the devices asked for, which the program is not
+/// yet loaded into.
+fn load(
+    common: &Common,
+    stdio: StdioPolicy,
+) -> Result<(Emulator, Program, Option<String>), ExitCode> {
+    if let Err(message) = common.devices.check() {
         Cli::command().error(ErrorKind::ArgumentConflict, message).exit();
     }
 
-    let (program, source) = match load::program(&options.program, &renderer(options.colors)) {
-        Ok(loaded) => loaded,
-        Err(error) => {
+    let (program, source) =
+        load::program(&common.program, &renderer(common.colors)).map_err(|error| {
             eprintln!("error: {error:#}");
-            return Exit::Load.into();
-        }
-    };
+            ExitCode::from(Exit::Load)
+        })?;
 
-    let mut emulator = Emulator::with_timing(options.devices.timing());
+    let mut emulator = Emulator::with_timing(common.devices.timing());
 
-    if let Err(error) = options.devices.attach(&mut emulator, StdioPolicy::Run) {
+    common.devices.attach(&mut emulator, stdio).map_err(|error| {
         eprintln!("error: {error:#}");
-        return Exit::Load.into();
-    }
+        ExitCode::from(Exit::Load)
+    })?;
 
-    emulator.load(&program);
-    run::run(&mut emulator, &program, source.as_deref(), options)
+    Ok((emulator, program, source))
+}
+
+fn run(options: &Options) -> ExitCode {
+    match load(&options.common, StdioPolicy::Run) {
+        Ok((mut emulator, program, source)) => {
+            emulator.load(&program);
+            run::run(&mut emulator, &program, source.as_deref(), options)
+        }
+        Err(exit) => exit,
+    }
+}
+
+fn debug(options: &DebugOptions) -> ExitCode {
+    let input = InputQueue::default();
+
+    match load(&options.common, StdioPolicy::Debug(input.clone())) {
+        Ok((emulator, program, source)) => repl::main(emulator, program, source, input, options),
+        Err(exit) => exit,
+    }
 }
 
 fn main() -> ExitCode {
@@ -53,5 +79,6 @@ fn main() -> ExitCode {
 
     match Cli::parse().command {
         Command::Run(options) => run(&options),
+        Command::Debug(options) => debug(&options),
     }
 }

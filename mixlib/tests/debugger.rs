@@ -111,6 +111,26 @@ fn a_new_debugger_has_loaded_the_program() {
 }
 
 #[test]
+fn instructions_are_counted_from_loading() {
+    let mut debugger = debugger(LOOP);
+    assert_eq!(debugger.instructions(), 0);
+
+    let id = add(&mut debugger, "6");
+    fired(resume(&mut debugger));
+    assert_eq!(debugger.instructions(), 2);
+
+    debugger.remove(id);
+    assert_eq!(debugger.resume(Resume::Continue, 5, &mut |_| {}), Stop::LimitReached);
+    assert_eq!(debugger.instructions(), 7);
+    assert_eq!(proceed(&mut debugger), Stop::Halted);
+    assert_eq!(debugger.instructions(), 14);
+    assert_eq!(debugger.emulator().clock(), 29);
+
+    debugger.restart();
+    assert_eq!(debugger.instructions(), 0);
+}
+
+#[test]
 fn a_line_breakpoint_stops_before_the_instruction() {
     let mut debugger = debugger(LOOP);
     let id = add(&mut debugger, "6");
@@ -591,6 +611,22 @@ fn expressions_keep_the_word_that_was_read() {
     }
     assert_eq!(number(&debugger, "X(5:5)"), 36);
     assert_eq!(number(&debugger, "(0-X)(0:0)"), 0);
+}
+
+#[test]
+fn negating_zero_gives_minus_zero() {
+    let mut debugger = stopped_loop();
+    debugger.emulator_mut().machine_mut().registers_mut().set_reg_x(word!(-0));
+
+    let word = |text| evaluate(&debugger, text).unwrap().word.map(|w| w.to_string());
+    for (text, expected) in [("-0", "-0"), ("-(1-1)", "-0"), ("--0", "0"), ("-rX", "0")] {
+        assert_eq!(word(text).as_deref(), Some(expected), "{text}");
+        assert_eq!(number(&debugger, text), 0, "{text}");
+    }
+
+    let value = evaluate(&debugger, "-0").unwrap().word.unwrap();
+    assert_eq!(assign(&mut debugger, "rA", value), Ok(()));
+    assert_eq!(evaluate(&debugger, "rA").unwrap().word.unwrap().to_string(), "-0");
 }
 
 #[test]

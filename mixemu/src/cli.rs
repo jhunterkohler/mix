@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use clap::{Args, ColorChoice, Parser, Subcommand};
 use mixlib::dev::{
-    CardPunch, CardReader, Device, DeviceKind, DeviceUnit, Disk, FileLines, LinePrinter, PaperTape,
-    Sink, StdinLines, Tape, Terminal,
+    CardPunch, CardReader, Device, DeviceKind, DeviceUnit, Disk, FileLines, InputQueue,
+    LinePrinter, PaperTape, Sink, StdinLines, Tape, Terminal,
 };
 use mixlib::emu::{Emulator, Timing};
 
@@ -20,18 +20,17 @@ pub struct Cli {
     pub command: Command,
 }
 
-// `debug` comes with the debugger, and shares `Options`.
 #[derive(Subcommand, Debug)]
 pub enum Command {
     /// Run a program until it halts.
     Run(Options),
+    /// Debug a program, reading commands from stdin. Type `help` for the commands.
+    Debug(DebugOptions),
 }
 
 /// What `run` and `debug` have in common.
 #[derive(Args, Debug)]
-// Each is a command line flag.
-#[allow(clippy::struct_excessive_bools)]
-pub struct Options {
+pub struct Common {
     /// The program: MIXAL source, or a `.mix` file from mixasm.
     #[arg()]
     pub program: PathBuf,
@@ -39,9 +38,22 @@ pub struct Options {
     #[command(flatten)]
     pub devices: DeviceArgs,
 
-    /// Stop after N instructions.
+    /// Stop after N instructions. In `debug`, each command that runs the program stops after N.
     #[arg(long, value_name = "N")]
     pub max_instructions: Option<u64>,
+
+    /// Output coloring.
+    #[arg(long, default_value_t = ColorChoice::Auto)]
+    pub colors: ColorChoice,
+}
+
+/// The options of `run`.
+#[derive(Args, Debug)]
+// Each is a command line flag.
+#[allow(clippy::struct_excessive_bools)]
+pub struct Options {
+    #[command(flatten)]
+    pub common: Common,
 
     /// Print how many instructions were executed and the time they took.
     #[arg(long)]
@@ -58,10 +70,22 @@ pub struct Options {
     /// Print the registers at the end.
     #[arg(long)]
     pub dump: bool,
+}
 
-    /// Output coloring.
-    #[arg(long, default_value_t = ColorChoice::Auto)]
-    pub colors: ColorChoice,
+/// The options of `debug`.
+#[derive(Args, Debug)]
+pub struct DebugOptions {
+    #[command(flatten)]
+    pub common: Common,
+
+    /// Run the commands in FILE first. Terminal input the program asks for is read from it too.
+    #[arg(short = 'x', value_name = "FILE")]
+    pub script: Option<PathBuf>,
+
+    /// Exit at the end of the commands instead of reading more from stdin, with 1 if any failed.
+    /// Without -x, the commands are read from stdin.
+    #[arg(long)]
+    pub batch: bool,
 }
 
 /// The devices and their timing.
@@ -84,11 +108,14 @@ pub struct DeviceArgs {
 }
 
 /// Where the devices that are not given files read and write.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum StdioPolicy {
     /// For `run`: the card reader and the terminal read stdin; the printer and the terminal write
     /// stdout.
     Run,
+    /// For `debug`, whose stdin carries commands: the terminal reads the queue, and the printer
+    /// and the terminal write stdout. The card reader needs a file.
+    Debug(InputQueue),
 }
 
 const KINDS: [(&str, DeviceKind); 7] = [
@@ -101,8 +128,29 @@ const KINDS: [(&str, DeviceKind); 7] = [
     ("paper", DeviceKind::PaperTape),
 ];
 
+/// The name of each unit, by number.
+const UNIT_NAMES: [&str; 21] = [
+    "tape0", "tape1", "tape2", "tape3", "tape4", "tape5", "tape6", "tape7", "disk0", "disk1",
+    "disk2", "disk3", "disk4", "disk5", "disk6", "disk7", "cards", "punch", "printer", "term",
+    "paper",
+];
+
+/// Returns the name `--device` and `dbreak` know a unit by.
+pub fn unit_name(unit: DeviceUnit) -> &'static str {
+    UNIT_NAMES[unit.to_usize()]
+}
+
 /// Parses a unit, by number or by name.
-fn parse_unit(text: &str) -> Option<DeviceUnit> {
+pub fn parse_unit(text: &str) -> Result<DeviceUnit, String> {
+    unit(text).ok_or_else(|| {
+        format!(
+            "unknown unit `{text}`; expected 0-20, tape0-tape7, disk0-disk7, cards, punch, \
+             printer, term or paper"
+        )
+    })
+}
+
+fn unit(text: &str) -> Option<DeviceUnit> {
     if let Ok(number) = text.parse::<usize>() {
         return DeviceUnit::from_usize(number);
     }
@@ -126,12 +174,7 @@ fn parse_unit(text: &str) -> Option<DeviceUnit> {
 
 fn parse_device(text: &str) -> Result<(DeviceUnit, PathBuf), String> {
     let (unit, path) = text.split_once('=').ok_or("expected UNIT=PATH")?;
-    let unit = parse_unit(unit).ok_or_else(|| {
-        format!(
-            "unknown unit `{unit}`; expected 0-20, tape0-tape7, disk0-disk7, cards, punch, \
-             printer, term or paper"
-        )
-    })?;
+    let unit = parse_unit(unit)?;
 
     if path.is_empty() {
         return Err("the path is empty".into());
@@ -178,14 +221,15 @@ impl DeviceArgs {
 
     /// Attaches the devices that stdio stands in for, then the files asked for.
     pub fn attach(&self, emulator: &mut Emulator, stdio: StdioPolicy) -> anyhow::Result<()> {
-        match stdio {
+        let terminal: Box<dyn Device> = match stdio {
             StdioPolicy::Run => {
-                let terminal = Terminal::new(StdinLines, io::stdout());
                 attach(emulator, DeviceUnit::CardReader, Box::new(CardReader::new(StdinLines)));
-                attach(emulator, DeviceUnit::LinePrinter, Box::new(LinePrinter::new(io::stdout())));
-                attach(emulator, DeviceUnit::Terminal, Box::new(terminal));
+                Box::new(Terminal::new(StdinLines, io::stdout()))
             }
-        }
+            StdioPolicy::Debug(queue) => terminal(queue),
+        };
+        attach(emulator, DeviceUnit::LinePrinter, Box::new(LinePrinter::new(io::stdout())));
+        attach(emulator, DeviceUnit::Terminal, terminal);
 
         for (unit, path) in &self.devices {
             let device = open(*unit, path).with_context(|| {
@@ -197,6 +241,11 @@ impl DeviceArgs {
 
         Ok(())
     }
+}
+
+/// The terminal of `debug`, which reads `queue` and writes stdout.
+pub fn terminal(queue: InputQueue) -> Box<dyn Device> {
+    Box::new(Terminal::new(queue, io::stdout()))
 }
 
 fn attach(emulator: &mut Emulator, unit: DeviceUnit, device: Box<dyn Device>) {
@@ -314,7 +363,11 @@ mod tests {
         ];
 
         for (text, expected) in cases {
-            assert_eq!(parse_unit(text).map(DeviceUnit::to_usize), expected, "{text:?}");
+            assert_eq!(parse_unit(text).ok().map(DeviceUnit::to_usize), expected, "{text:?}");
+            if let Some(unit) = expected {
+                let unit = DeviceUnit::from_usize(unit).unwrap();
+                assert_eq!(parse_unit(unit_name(unit)), Ok(unit));
+            }
         }
     }
 
